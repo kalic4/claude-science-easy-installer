@@ -1,7 +1,24 @@
 diff -ruN orig/proxy.py work/proxy.py
 --- orig/proxy.py	2026-11-27 21:23:19
-+++ work/proxy.py	2026-11-27 22:07:52
-@@ -734,9 +734,16 @@
++++ work/proxy.py	2026-11-27 23:24:47
+@@ -106,6 +106,7 @@
+         "image_fallback_mode": "auto",
+         "image_fallback_backend": "",
+         "image_fallback_model": "",
++        "vision_probe_cache": {},
+         "proxy_host": "127.0.0.1",
+         "proxy_port": 9876,
+     }
+@@ -147,7 +148,7 @@
+     }
+     JSON_KEYS = {
+         "deepseek_model_map", "openai_model_map", "custom_model_map",
+-        "model_aliases", "model_token_caps", "provider_profiles",
++        "model_aliases", "model_token_caps", "provider_profiles", "vision_probe_cache",
+     }
+ 
+     def __init__(self):
+@@ -734,9 +735,16 @@
  
  
  CLAUDE_COMPAT_MENU_SLOTS = [
@@ -21,7 +38,7 @@ diff -ruN orig/proxy.py work/proxy.py
  ]
  
  
-@@ -772,6 +779,83 @@
+@@ -772,6 +780,83 @@
      return "claude_compatible"
  
  
@@ -105,7 +122,7 @@ diff -ruN orig/proxy.py work/proxy.py
  def display_name_for_model(model: str) -> str:
      text = str(model or "").strip()
      if not text:
-@@ -783,9 +867,12 @@
+@@ -783,9 +868,12 @@
          return "DeepSeek Reasoner"
      if "deepseek" in lower and "chat" in lower:
          return "DeepSeek Chat"
@@ -121,7 +138,68 @@ diff -ruN orig/proxy.py work/proxy.py
  
  
  def _model_text_for_capability(model) -> str:
-@@ -821,19 +908,24 @@
+@@ -805,8 +893,58 @@
+     return re.sub(r"[\s_]+", "-", text.lower())
+ 
+ 
+-def model_supports_vision_input(model) -> bool:
+-    """Best-effort capability detection for OpenAI-compatible model lists."""
++TINY_VISION_PROBE_PNG_B64 = (
++    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
++)
++
++
++def _normalize_probe_base_key(base_url: str) -> str:
++    cleaned = str(base_url or "").strip().rstrip("/").lower()
++    if not cleaned:
++        return ""
++    cleaned = re.sub(r"(?:/anthropic|/v\d+)+$", "", cleaned)
++    return cleaned.rstrip("/")
++
++
++def _model_id_for_probe(model) -> str:
++    if isinstance(model, dict):
++        return str(model.get("model") or model.get("id") or model.get("name") or "").strip().lower()
++    return str(model or "").strip().lower()
++
++
++def probed_vision_status(model, base_url: str = "") -> Optional[bool]:
++    cache = config.get("vision_probe_cache")
++    if not isinstance(cache, dict) or not cache:
++        return None
++    mid = _model_id_for_probe(model)
++    if not mid:
++        return None
++    candidates = []
++    if base_url:
++        bkey = _normalize_probe_base_key(base_url)
++        if bkey:
++            candidates.append(f"{bkey}|{mid}")
++    default_bkey = _normalize_probe_base_key(configured_base_url_for_backend(config.default_backend))
++    if default_bkey:
++        candidates.append(f"{default_bkey}|{mid}")
++    candidates.append(mid)
++    for key in candidates:
++        entry = cache.get(key)
++        if isinstance(entry, bool):
++            return entry
++        if isinstance(entry, dict) and isinstance(entry.get("vision"), bool):
++            return entry["vision"]
++    return None
++
++
++def model_supports_vision_input(model, base_url: str = "") -> bool:
++    """Empirical probe cache first, then conservative heuristic capability detection."""
++    if isinstance(model, dict) and isinstance(model.get("supports_vision"), bool):
++        return model["supports_vision"]
++    probed = probed_vision_status(model, base_url)
++    if probed is not None:
++        return probed
++
+     text = _model_text_for_capability(model)
+     if not text:
+         return False
+@@ -821,19 +959,24 @@
          return False
  
      vision_patterns = (
@@ -141,13 +219,42 @@ diff -ruN orig/proxy.py work/proxy.py
 +        r"gpt[-/ ]?[56]",
          r"\bo[34](?:[-/ ]|$)",
          r"gemini",
-+        r"grok[-/ ]?4",
++        r"grok.*vision",
          r"claude[-/ ]?3",
 +        r"claude[-/ ]?(?:opus|sonnet|haiku|fable)[-/ ]?[45]",
          r"vision",
          r"visual",
          r"multi[-/ ]?modal",
-@@ -900,7 +992,8 @@
+@@ -846,6 +989,19 @@
+     return any(re.search(pattern, text) for pattern in vision_patterns)
+ 
+ 
++def annotate_models_with_vision(models: list[dict], base_url: str = "") -> list[dict]:
++    out = []
++    for item in models or []:
++        if not isinstance(item, dict):
++            continue
++        copy_item = dict(item)
++        probed = probed_vision_status(copy_item, base_url)
++        copy_item["vision_probed"] = probed is not None
++        copy_item["supports_vision"] = probed if probed is not None else model_supports_vision_input(copy_item, base_url)
++        out.append(copy_item)
++    return out
++
++
+ def recommended_inline_image_policy(backend: str, models=None, fallback: str = "auto") -> str:
+     backend = (backend or "").lower()
+     if backend == "deepseek":
+@@ -884,7 +1040,7 @@
+         return False
+     if str(backend.get("backend") or "").lower() == "deepseek":
+         return False
+-    return model_supports_vision_input(backend.get("model"))
++    return model_supports_vision_input(backend.get("model"), str(backend.get("base_url") or ""))
+ 
+ 
+ def normalize_model_entries(raw_models) -> list[dict]:
+@@ -900,7 +1056,8 @@
              owned_by = ""
          elif isinstance(item, dict):
              model = str(item.get("model") or item.get("id") or item.get("name") or "").strip()
@@ -157,7 +264,7 @@ diff -ruN orig/proxy.py work/proxy.py
              owned_by = str(item.get("owned_by") or item.get("ownedBy") or "").strip()
          else:
              continue
-@@ -1177,9 +1270,10 @@
+@@ -1177,9 +1334,10 @@
          if backend not in {"", "deepseek", "openai", "custom"}:
              continue
          model = str(item.get("model") or alias_id).strip()
@@ -170,7 +277,139 @@ diff -ruN orig/proxy.py work/proxy.py
          normalized.append({
              "id": alias_id,
              "backend": backend,
-@@ -3237,6 +3331,17 @@
+@@ -2815,7 +2973,7 @@
+         "deepseek_upstream_mode", "openai_upstream_mode", "custom_upstream_mode",
+         "proxy_auth_token", "proxy_auth_mode",
+         "deepseek_model_pattern", "openai_model_pattern", "custom_model_pattern",
+-        "reasoning_content_policy", "inline_image_policy",
++        "reasoning_content_policy", "inline_image_policy", "vision_probe_cache",
+     }
+     update_data = {k: v for k, v in body.items() if k in allowed_keys}
+     # Reject masked API keys (bullet character U+2022)
+@@ -3018,10 +3176,122 @@
+     if not base_url:
+         return {"ok": False, "error": "Base URL is required."}
+     result = await fetch_models_from_upstream(base_url, api_key, upstream_mode, is_full_url, models_url)
++    if result.get("ok") and isinstance(result.get("models"), list):
++        result["models"] = annotate_models_with_vision(result["models"], base_url)
+     result["backend"] = backend
+     return result
+ 
+ 
++@app.post("/api/probe-vision")
++async def api_probe_vision(request: Request):
++    body, json_error = await read_json_object(request)
++    if json_error:
++        return {"ok": False, "error": "Request body must be valid JSON."}
++    profile = provider_profile_for_id(str(body.get("profile_id") or ""))
++    backend = str(
++        body.get("provider") or body.get("backend")
++        or (profile.get("backend") if profile else "")
++        or config.default_backend or "custom"
++    ).lower()
++    if backend not in {"deepseek", "openai", "custom"}:
++        backend = "custom"
++    api_key = str(body.get("api_key") or "").strip()
++    if not api_key or is_masked_secret(api_key):
++        api_key = str((profile or {}).get("api_key") or "").strip()
++    if not api_key or is_masked_secret(api_key):
++        api_key = configured_api_key_for_backend(backend)
++    base_url = str(
++        body.get("base_url")
++        or (profile.get("base_url") if profile else "")
++        or config_base_for_backend(backend) or ""
++    ).strip()
++    upstream_mode = normalize_upstream_mode(
++        body.get("upstream_mode")
++        or (profile.get("upstream_mode") if profile else "")
++        or config_mode_for_backend(backend) or "openai"
++    )
++    models_url = str(body.get("models_url") or (profile.get("models_url") if profile else "") or "").strip()
++    is_full_url = bool(body.get("is_full_url") or ((profile or {}).get("is_full_url")) or False)
++    if not api_key:
++        return {"ok": False, "error": f"尚未配置 '{backend}' 的 API Key。"}
++    if not base_url:
++        return {"ok": False, "error": "请先填写 Base URL。"}
++
++    raw_models = body.get("models")
++    if isinstance(raw_models, list) and raw_models:
++        catalog = normalize_model_entries(raw_models)
++    else:
++        fetched = await fetch_models_from_upstream(base_url, api_key, upstream_mode, is_full_url, models_url)
++        if not fetched.get("ok"):
++            return {"ok": False, "error": fetched.get("error") or "无法获取模型列表"}
++        catalog = normalize_model_entries(fetched.get("models") or [])
++
++    chat_models = [m for m in catalog if not any(k in _model_text_for_capability(m) for k in ("embedding", "embed", "rerank", "whisper", "tts", "cosyvoice"))]
++    norm_base = normalize_backend_base_url(base_url, upstream_mode)
++    base_key = _normalize_probe_base_key(base_url)
++    sem = asyncio.Semaphore(5)
++
++    async def _probe_one(client: httpx.AsyncClient, m_id: str) -> tuple[str, Optional[bool], str]:
++        sample_body = {
++            "model": m_id,
++            "max_tokens": 12,
++            "stream": False,
++            "messages": [{
++                "role": "user",
++                "content": [
++                    {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": TINY_VISION_PROBE_PNG_B64}},
++                    {"type": "text", "text": "Reply OK"},
++                ],
++            }],
++        }
++        async with sem:
++            try:
++                if upstream_mode == "anthropic":
++                    url = f"{norm_base}/messages"
++                    headers = anthropic_backend_headers(api_key)
++                    payload = build_anthropic_backend_body(sample_body, m_id)
++                else:
++                    url = f"{norm_base}/chat/completions"
++                    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
++                    payload = anthropic_to_openai(sample_body, m_id, backend, norm_base, image_policy_override="preserve")
++                resp = await client.post(url, json=payload, headers=headers)
++                if resp.status_code == 200:
++                    data = resp.json()
++                    if isinstance(data, dict) and data.get("error"):
++                        return (m_id, False, "200 error payload")
++                    return (m_id, True, "200 OK")
++                if resp.status_code in {400, 404, 415, 422}:
++                    return (m_id, False, f"HTTP {resp.status_code}")
++                return (m_id, None, f"HTTP {resp.status_code}")
++            except Exception as e:
++                return (m_id, None, str(e)[:80])
++
++    async with httpx.AsyncClient(timeout=30.0, trust_env=False) as client:
++        probe_outcomes = await asyncio.gather(*(_probe_one(client, m["model"]) for m in chat_models))
++
++    cache = dict(config.get("vision_probe_cache") or {})
++    now_iso = datetime.now().isoformat(timespec="seconds")
++    vision_ok_count = 0
++    text_only_ids: list[str] = []
++    for m_id, is_vis, detail in probe_outcomes:
++        if is_vis is None:
++            continue
++        cache[f"{base_key}|{m_id.lower()}"] = {"vision": is_vis, "probed_at": now_iso, "detail": detail}
++        if is_vis:
++            vision_ok_count += 1
++        else:
++            text_only_ids.append(m_id)
++    config.update({"vision_probe_cache": cache})
++    annotated = annotate_models_with_vision(catalog, base_url)
++    return {
++        "ok": True,
++        "probed_count": len(chat_models),
++        "vision_ok_count": vision_ok_count,
++        "text_only_ids": text_only_ids,
++        "models": annotated,
++    }
++
++
+ @app.post("/api/apply-models")
+ async def api_apply_models(request: Request):
+     body, json_error = await read_json_object(request)
+@@ -3237,6 +3507,17 @@
      ]
      seen = set()
      models = []
@@ -188,7 +427,7 @@ diff -ruN orig/proxy.py work/proxy.py
      for model in raw_models:
          model = _strip_model_suffix(model)
          if not model or model in seen:
-@@ -3266,18 +3371,108 @@
+@@ -3266,18 +3547,108 @@
      })
  
  
@@ -303,7 +542,16 @@ diff -ruN orig/proxy.py work/proxy.py
  @app.get("/api/provider-profiles")
  async def api_provider_profiles():
      profiles = []
-@@ -3346,6 +3541,120 @@
+@@ -3300,6 +3671,8 @@
+     for profile in config.public_dict().get("provider_profiles") or []:
+         profile = dict(profile)
+         profile["builtin"] = False
++        if isinstance(profile.get("models"), list):
++            profile["models"] = annotate_models_with_vision(profile["models"], str(profile.get("base_url") or ""))
+         profiles.append(profile)
+     return {"profiles": profiles, "active_profile_id": config.active_profile_id}
+ 
+@@ -3346,6 +3719,120 @@
          return {"ok": False, "error": "Profile not found"}
      activate_provider_profile(profile)
      return {"ok": True, "active_profile_id": profile_id}
@@ -765,8 +1013,16 @@ diff -ruN orig/scripts/start-claude-science.sh work/scripts/start-claude-science
  
 diff -ruN orig/static/dashboard.html work/static/dashboard.html
 --- orig/static/dashboard.html	2026-11-27 21:23:19
-+++ work/static/dashboard.html	2026-11-27 22:07:54
-@@ -399,6 +399,7 @@
++++ work/static/dashboard.html	2026-11-27 23:24:54
+@@ -195,6 +195,7 @@
+   .tag.blue { color: var(--accent-text); border-color: transparent; background: var(--accent-soft); }
+   .tag.amber { color: var(--amber); border-color: transparent; background: var(--amber-soft); }
+   .tag.red { color: var(--red); border-color: transparent; background: var(--red-soft); }
++  .tag.warn-textonly { color: var(--red); border-color: color-mix(in srgb, var(--red) 45%, transparent); background: var(--red-soft); font-weight: 700; }
+   .tag.solid-green { background: var(--green-dot); color: #fff; border-color: transparent; }
+ 
+   /* ── Provider switch list (cc-switch style) ── */
+@@ -399,6 +400,7 @@
  
        <div class="toolbar">
          <div class="search"><input type="text" id="providerSearch" placeholder="搜索 Provider" oninput="renderProviderList()"></div>
@@ -774,7 +1030,7 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
        </div>
        <div id="providerListWrap"></div>
      </section>
-@@ -407,8 +408,8 @@
+@@ -407,8 +409,8 @@
      <section class="view" id="view-models">
        <div class="view-head">
          <div>
@@ -785,7 +1041,15 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
          </div>
        </div>
  
-@@ -439,24 +440,30 @@
+@@ -431,6 +433,7 @@
+           </div>
+           <div class="btn-row">
+             <button class="btn primary" onclick="fetchModelsForCurrent()" id="fetchBtn">↓ 获取模型列表</button>
++            <button class="btn" onclick="probeVisionForCurrent()" id="probeBtn" title="向当前渠道模型逐个发送微缩图片请求，实测真实看图兼容性并标记纯文本模型">🔍 实测视觉支持</button>
+             <span class="hint" id="modelFetchHint" style="align-self:center;color:var(--text-faint);font-size:12px"></span>
+           </div>
+         </div>
+@@ -439,24 +442,30 @@
        <div class="panel" id="modelPickerPanel" style="display:none">
          <div class="panel-head"><div class="panel-title"><span class="ico">☑</span> 选择模型</div><span class="panel-sub" id="pickerSummary"></span></div>
          <div class="panel-body">
@@ -821,7 +1085,7 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
            <tbody id="curMapBody"></tbody></table></div>
          </div>
        </div>
-@@ -642,9 +649,12 @@
+@@ -642,9 +651,13 @@
          <div class="hint">默认保留图片；Kimi K2.6、Qwen3-VL、GPT-4o 等视觉模型会直接收到图片。只有确认上游是纯文本模型时再改为忽略。</div>
        </div>
        <div class="field">
@@ -830,13 +1094,14 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
 +        <label>模型槽位（最多勾选 10 个：前 3 个常驻顶层菜单，第 4～10 个收纳在「更多模型」）</label>
 +        <div class="btn-row" style="margin-bottom:8px;flex-wrap:wrap">
            <button class="btn sm" onclick="modalFetchModels()" id="mFetchBtn">↓ 拉取模型列表</button>
++          <button type="button" class="btn sm" onclick="modalProbeVision()" id="mProbeBtn" title="实测每个模型是否真实支持图片输入">🔍 实测视觉</button>
 +          <button type="button" class="btn sm" onclick="applyPresetSuiteToModal('claude')">✦ 原版 Claude</button>
 +          <button type="button" class="btn sm" onclick="applyPresetSuiteToModal('balanced')">✦ 全能均衡</button>
 +          <button type="button" class="btn sm" onclick="applyPresetSuiteToModal('value')">✦ 极致性价比</button>
            <span class="hint" id="mFetchHint" style="align-self:center;color:var(--text-faint)"></span>
          </div>
          <div class="modal-picker" id="mPicker"><div class="empty">选择预设会自动带入推荐模型；或填好 Key 后点「拉取模型列表」。</div></div>
-@@ -668,8 +678,34 @@
+@@ -668,8 +681,34 @@
    { id: 'advanced', label: '高级设置', ico: '⚙' },
    { id: 'logs', label: '诊断日志', ico: '≣' },
  ];
@@ -873,7 +1138,7 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
  let currentConfig = {};
  let healthInfo = {};
  let providerPresets = {};
-@@ -682,7 +718,7 @@
+@@ -682,7 +721,7 @@
  let updateInstallTimer = null;
  let lastInstallStatus = '';
  // modal state
@@ -882,7 +1147,7 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
  
  // ════════════════════════ Helpers ════════════════════════
  function $(id) { return document.getElementById(id); }
-@@ -979,8 +1015,10 @@
+@@ -979,8 +1018,10 @@
  
    wrap.innerHTML = bannerHtml + '<div class="prov-list">' + list.map(p => {
      const active = isProfileActive(p);
@@ -895,7 +1160,7 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
      const proto = p.upstream_mode === 'anthropic' ? 'Anthropic 原生' : 'OpenAI 兼容';
      const idA = jsArg(p.id);
      return `<div class="prov ${active ? 'active' : ''}" onclick="switchToProfile(${idA})">
-@@ -991,6 +1029,7 @@
+@@ -991,6 +1032,7 @@
          <div class="prov-models">${badges}</div>
        </div>
        <div class="prov-actions" onclick="event.stopPropagation()">
@@ -903,7 +1168,7 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
          <button class="btn sm icon" title="编辑" onclick="openProviderModal('edit', ${idA})">✎</button>
          <button class="btn sm icon" title="复制" onclick="duplicateProvider(${idA})">⧉</button>
          <button class="btn sm icon danger" title="删除" onclick="deleteProvider(${idA})">🗑</button>
-@@ -1001,11 +1040,96 @@
+@@ -1001,11 +1043,96 @@
  async function switchToProfile(id) {
    const res = await api(`/api/provider-profiles/${encodeURIComponent(id)}/activate`, { method: 'POST' });
    if (res.ok) {
@@ -1001,7 +1266,7 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
  async function duplicateProvider(id) {
    const p = providerProfiles.find(x => x.id === id);
    if (!p) return;
-@@ -1036,7 +1160,8 @@
+@@ -1036,7 +1163,8 @@
    $('mImage').value = currentConfig.inline_image_policy || 'preserve';
    $('mKeyHint').textContent = '留空则沿用当前后端已配置的 Key；或粘贴新的 Key。';
    modal.models = (currentConfig.model_aliases || []).map(a => ({ id: a.model, model: a.model, display_name: a.display_name, owned_by: '' }));
@@ -1011,7 +1276,7 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
    renderModalPicker();
  }
  
-@@ -1053,7 +1178,7 @@
+@@ -1053,7 +1181,7 @@
         <span class="pt">自定义</span><span class="ps">手动填写</span></button>`;
  }
  function openProviderModal(mode, id) {
@@ -1020,7 +1285,7 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
    $('modalTitle').textContent = mode === 'edit' ? '编辑 Provider' : '添加 Provider';
    $('mDeleteBtn').style.display = mode === 'edit' ? '' : 'none';
    $('presetField').style.display = mode === 'edit' ? 'none' : '';
-@@ -1072,7 +1197,8 @@
+@@ -1072,7 +1200,8 @@
        modal.maskedKey = p.api_key || '';
        $('mKey').placeholder = p.api_key ? '已配置，留空保持不变' : 'sk-...';
        modal.models = profileModels(p).map(m => ({ id: m.id || m.model, model: m.id || m.model, display_name: m.display_name, owned_by: '' }));
@@ -1030,7 +1295,7 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
      }
    }
    renderModalPicker();
-@@ -1091,7 +1217,8 @@
+@@ -1091,7 +1220,8 @@
    $('mBase').value = p.base_url || '';
    $('mImage').value = p.inline_image_policy || 'preserve';
    modal.models = (p.model_aliases || []).map(a => ({ id: a.model, model: a.model, display_name: a.display_name, owned_by: '' }));
@@ -1040,7 +1305,7 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
    renderModalPicker();
    $('mFetchHint').textContent = '已带入推荐模型，填好 Key 可再「拉取模型列表」。';
  }
-@@ -1107,19 +1234,24 @@
+@@ -1107,19 +1237,24 @@
      if (key) payload.api_key = key; else if (modal.profileId) payload.profile_id = modal.profileId;
      const res = await api('/api/fetch-models', { method: 'POST', body: JSON.stringify(payload) });
      if (res.ok) {
@@ -1073,7 +1338,7 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
        toast(`已获取 ${modal.models.length} 个模型`, 'success');
      } else { $('mFetchHint').textContent = res.error || '获取失败'; toast('获取失败：' + (res.error || ''), 'error'); }
    } finally { btn.disabled = false; btn.textContent = '↓ 拉取模型列表'; }
-@@ -1130,22 +1262,51 @@
+@@ -1130,22 +1265,51 @@
      box.innerHTML = '<div class="empty">选择预设会自动带入推荐模型；或填好 Key 后点「拉取模型列表」。</div>';
      return;
    }
@@ -1129,8 +1394,21 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
  }
  async function saveProviderModal(activate) {
    const label = $('mName').value.trim();
-@@ -1196,19 +1357,24 @@
+@@ -1194,21 +1358,37 @@
+ }
+ function isVisionModel(m) {
    if (isNonChatModel(m)) return false;
++  if (typeof m?.supports_vision === 'boolean') return m.supports_vision;
++  const cache = (currentConfig && currentConfig.vision_probe_cache) || {};
++  const mid = String(m?.model || m?.id || '').trim().toLowerCase();
++  if (mid) {
++    for (const [k, v] of Object.entries(cache)) {
++      if (k === mid || k.endsWith('|' + mid)) {
++        if (typeof v === 'boolean') return v;
++        if (v && typeof v.vision === 'boolean') return v.vision;
++      }
++    }
++  }
    const text = modelCapabilityText(m);
    return [
 +    /kimi[-/ ]?k3/,
@@ -1149,13 +1427,81 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
 +    /gpt[-/ ]?[56]/,
      /\bo[34](?:[-/ ]|$)/,
      /gemini/,
-+    /grok[-/ ]?4/,
++    /grok.*vision/,
      /claude[-/ ]?3/,
 +    /claude[-/ ]?(?:opus|sonnet|haiku|fable)[-/ ]?[45]/,
      /vision/,
      /visual/,
      /multi[-/ ]?modal/,
-@@ -1267,38 +1433,48 @@
+@@ -1242,11 +1422,63 @@
+     else if (id.includes('video')) label = 'Video';
+     return { group: 3, label, cls: '' };
+   }
+-  if (isVisionModel(m)) return { group: 0, label: '视觉', cls: 'green' };
+-  const chat = ['kimi','deepseek','qwen','glm','gpt','o1','o3','o4','claude','moonshot','minimax','mistral','coder','chat','instruct','vl','llama','yi-','gemma','step','doubao','ernie','hunyuan','seed'];
+-  if (chat.some(k => id.includes(k))) return { group: 1, label: '聊天', cls: 'blue' };
+-  return { group: 2, label: '其它', cls: '' };
++  if (!isVisionModel(m)) {
++    return { group: 1, label: '⚠ 纯文本（无视觉）', cls: 'warn-textonly' };
++  }
++  if (/(?:fable|opus|astra|carbon|reasoner|v4-pro|k3|qwen4-max|(?:^|-)o3(?:$|-))/.test(id)) {
++    return { group: 0, label: '旗舰推理', cls: 'amber' };
++  }
++  if (/(?:haiku|flash|hydrogen|luna|mini|lite|turbo)/.test(id)) {
++    return { group: 0, label: '轻量高速', cls: 'green' };
++  }
++  return { group: 0, label: '全能主力', cls: 'blue' };
+ }
++async function modalProbeVision() {
++  const backend = $('mBackend').value;
++  const base = $('mBase').value.trim();
++  const key = $('mKey').value.trim();
++  if (!base) { toast('请先填写 Base URL', 'error'); return; }
++  if (!key && !modal.maskedKey) { toast('请先粘贴 API Key', 'error'); return; }
++  const btn = $('mProbeBtn'); if (btn) { btn.disabled = true; btn.textContent = '实测中…'; }
++  toast('正在逐个发送微缩图片实测模型视觉支持，约需数秒…', 'info');
++  try {
++    const payload = { provider: backend, base_url: base, upstream_mode: $('mMode').value, models: modal.models };
++    if (key) payload.api_key = key; else if (modal.profileId) payload.profile_id = modal.profileId;
++    const res = await api('/api/probe-vision', { method: 'POST', body: JSON.stringify(payload) });
++    if (res.ok) {
++      modal.models = rankModels(res.models || [], modal.order || [...modal.selected]);
++      await loadConfig();
++      renderModalPicker();
++      const tCount = (res.text_only_ids || []).length;
++      $('mFetchHint').textContent = `实测完成：${res.vision_ok_count} 个可看图，${tCount} 个纯文本（无视觉）`;
++      toast(`实测完成：识别出 ${tCount} 个纯文本（无视觉）模型`, 'success');
++    } else {
++      toast('实测失败：' + (res.error || ''), 'error');
++    }
++  } finally {
++    if (btn) { btn.disabled = false; btn.textContent = '🔍 实测视觉'; }
++  }
++}
++async function probeVisionForCurrent() {
++  const provider = $('modelFetchProvider').value;
++  const btn = $('probeBtn'); if (btn) { btn.disabled = true; btn.textContent = '实测中…'; }
++  toast('正在逐个发送微缩图片实测模型视觉支持，约需数秒…', 'info');
++  try {
++    const res = await api('/api/probe-vision', { method: 'POST', body: JSON.stringify({ provider, models_url: $('modelsUrlOverride').value, models: mvModels }) });
++    if (res.ok) {
++      mvModels = rankModels(res.models || [], mvOrder);
++      await loadConfig();
++      renderMvPicker();
++      const tCount = (res.text_only_ids || []).length;
++      $('modelFetchHint').textContent = `实测完成：${res.vision_ok_count} 个支持看图，${tCount} 个纯文本（无视觉）`;
++      toast(`实测完成：识别出 ${tCount} 个纯文本（无视觉）模型`, 'success');
++    } else {
++      toast('实测失败：' + (res.error || ''), 'error');
++    }
++  } finally {
++    if (btn) { btn.disabled = false; btn.textContent = '🔍 实测视觉支持'; }
++  }
++}
+ function rankModels(models, preferredOrder = []) {
+   const preferred = new Map(
+     preferredOrder
+@@ -1267,38 +1499,48 @@
  function renderCurrentMapping() {
    const aliases = currentConfig.model_aliases || [];
    $('curMapBody').innerHTML = aliases.length
@@ -1215,7 +1561,7 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
      </label>`;
    };
    let html = '';
-@@ -1308,18 +1484,59 @@
+@@ -1308,18 +1550,59 @@
    $('modelPickerPanel').style.display = 'block';
    updateMvPreview();
  }
@@ -1283,7 +1629,7 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
    const hasVision = models.some(isVisionModel);
    const inlinePolicy = hasVision ? 'preserve' : (currentConfig.inline_image_policy || 'auto');
    if (imagePolicyWantsVision(inlinePolicy, $('modelFetchProvider').value) && !hasVision) {
-@@ -1328,9 +1545,9 @@
+@@ -1328,9 +1611,9 @@
    }
    const res = await api('/api/apply-models', { method: 'POST', body: JSON.stringify({ provider: $('modelFetchProvider').value, models, model_menu_strategy: currentConfig.model_menu_strategy || 'claude_compatible', inline_image_policy: inlinePolicy }) });
    if (!res.ok) { toast('应用失败：' + (res.error || ''), 'error'); return; }
@@ -1295,7 +1641,7 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
  }
  
  // ════════════════════════ Quick actions ════════════════════════
-@@ -1338,7 +1555,7 @@
+@@ -1338,7 +1621,7 @@
    const btn = $('testBtn'), box = $('testResult');
    const aliases = currentConfig.model_aliases || [];
    const alias = aliases[0] || null;

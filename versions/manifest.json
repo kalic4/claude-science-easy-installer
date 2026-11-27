@@ -44,7 +44,7 @@
       "download_url": "https://github.com/Jyx0208/claude-science-api-bridge/releases/download/v0.3.1/Claude.Science.API.Bridge.dmg",
       "sha256": "b175527ee64057de27c72deca231b06e55d4bccd9ef1ca854d89b5984d7b7a52",
       "multi_slot_patch_path": "patches/api-bridge-v0.3.1-multi-slots.patch",
-      "multi_slot_patch_sha256": "1b17ee3e2b08a0e8bd8b792cb7e581e5fd9e2a407d231da98a9537b1de6c4a8b",
+      "multi_slot_patch_sha256": "d60286b2819d25613c5e62e12b576e0a83414b6b12e837639517d128f82e62e7",
       "max_model_slots": 10
     },
     "cc_switch": {
