@@ -1,0 +1,42 @@
+# OS & Editor
+.DS_Store
+*.swp
+*~
+.vscode/
+.idea/
+
+# Secrets, Credentials & Local Configs (NEVER COMMIT)
+.env
+.env.*
+config.json
+*.key
+*.pem
+*.crt
+*.p12
+*.enc
+*secret*
+*token*
+
+# Databases, Logs & Backups (NEVER COMMIT)
+*.db
+*.db-shm
+*.db-wal
+*.sqlite*
+*.log
+*.ips
+*.plist
+backups/
+ccswitch-backups/
+
+# Downloaded Packages, Binaries & Build Artifacts (NEVER COMMIT)
+*.dmg
+*.pkg
+*.zip
+*.tar.gz
+*.app/
+dist/
+build/
+tmp/
+.tmp/
+node_modules/
+target/

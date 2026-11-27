@@ -1,0 +1,79 @@
+{
+  "manifest_version": 1,
+  "updated_at": "2026-11-27",
+  "tested_environment": {
+    "os": "macOS",
+    "min_macos_version": "13.0",
+    "tested_macos_version": "15.8.1",
+    "tested_macos_build": "24H32",
+    "supported_architectures": [
+      "arm64"
+    ],
+    "unsupported_architectures_note": "x86_64 (Intel Mac) 虽有 Anthropic 官方 DMG，但本地 daemon 补丁与完整联动尚未在 Intel 真机验证，安装器默认拒绝以保障安全。"
+  },
+  "components": {
+    "claude_science": {
+      "name": "Claude Science",
+      "bundle_id": "com.anthropic.operon",
+      "install_path": "/Applications/Claude Science.app",
+      "tested_version": "0.1.75",
+      "product_page": "https://claude.com/product/claude-science",
+      "download_urls": {
+        "arm64": "https://downloads.claude.ai/claude-science/latest/mac-arm64.dmg",
+        "x86_64": "https://downloads.claude.ai/claude-science/latest/mac-x64.dmg"
+      },
+      "tested_sha256": {
+        "arm64": "c17d75501dda02d777b332dd31c205d2401d6c13a77bc1a2fbce4b5b2bfcdd0b"
+      },
+      "expected_team_id": "Q6L2SF6YDW",
+      "expected_authority_Substring": "Developer ID Application: Anthropic PBC (Q6L2SF6YDW)"
+    },
+    "api_bridge": {
+      "name": "Claude Science API Bridge",
+      "bundle_id": "com.byok.claude-science-api-bridge",
+      "install_path": "~/Applications/Claude Science API Bridge.app",
+      "runtime_dir": "~/.claude-science/proxy",
+      "launch_agent_label": "com.byok.claude-science-proxy",
+      "default_port": 9876,
+      "upstream_repo": "Jyx0208/claude-science-api-bridge",
+      "releases_page": "https://github.com/Jyx0208/claude-science-api-bridge/releases",
+      "release_api_url": "https://api.github.com/repos/Jyx0208/claude-science-api-bridge/releases/tags/v0.3.1",
+      "tested_version": "0.3.1",
+      "tested_tag": "v0.3.1",
+      "asset_name": "Claude.Science.API.Bridge.dmg",
+      "download_url": "https://github.com/Jyx0208/claude-science-api-bridge/releases/download/v0.3.1/Claude.Science.API.Bridge.dmg",
+      "sha256": "b175527ee64057de27c72deca231b06e55d4bccd9ef1ca854d89b5984d7b7a52"
+    },
+    "cc_switch": {
+      "name": "CC Switch",
+      "bundle_id": "com.ccswitch.desktop",
+      "install_path": "/Applications/CC Switch.app",
+      "upstream_repo": "farion1231/cc-switch",
+      "releases_page": "https://github.com/farion1231/cc-switch/releases",
+      "release_api_url": "https://api.github.com/repos/farion1231/cc-switch/releases/tags/v4.0.43",
+      "tested_version": "4.0.43",
+      "tested_tag": "v4.0.43",
+      "db_path": "~/.cc-switch/cc-switch.db",
+      "db_schema_version": 28,
+      "official_asset_name": "CC-Switch-v4.0.43-macOS.dmg",
+      "official_download_url": "https://github.com/farion1231/cc-switch/releases/download/v4.0.43/CC-Switch-v4.0.43-macOS.dmg",
+      "official_sha256": "c4c080ceb7ae771bc8ce17e78cf18071be16e26697a413bc1e29d681493f69be",
+      "expected_team_id": "R8UR22V2F9",
+      "official_supports_claude_science_panel": false,
+      "source_tag_tarball_url": "https://github.com/farion1231/cc-switch/archive/refs/tags/v4.0.43.tar.gz",
+      "source_tag_tarball_sha256": "0eb797a51cd4de040572140c43316f78c8efc1bf3fe4e64f80595bd383fe546c",
+      "compat_patch_path": "patches/cc-switch-v4.0.43-claude-science.patch",
+      "compat_patch_sha256": "3d0b153d2b5b2d13c550d7326ef8cdf0bdfc14949fec13bd410c962bba9a3cec",
+      "app_type": "claude-science"
+    }
+  },
+  "allowed_download_prefixes": [
+    "https://claude.com/product/claude-science",
+    "https://downloads.claude.ai/claude-science/",
+    "https://github.com/Jyx0208/claude-science-api-bridge/releases/download/",
+    "https://api.github.com/repos/Jyx0208/claude-science-api-bridge/releases",
+    "https://github.com/farion1231/cc-switch/releases/download/",
+    "https://github.com/farion1231/cc-switch/archive/refs/tags/",
+    "https://api.github.com/repos/farion1231/cc-switch/releases"
+  ]
+}
