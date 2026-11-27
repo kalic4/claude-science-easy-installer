@@ -510,7 +510,7 @@ diff -ruN orig/scripts/integrate-ccswitch.py work/scripts/integrate-ccswitch.py
  
 diff -ruN orig/scripts/patch-daemon-models.sh work/scripts/patch-daemon-models.sh
 --- orig/scripts/patch-daemon-models.sh	2026-11-27 21:23:19
-+++ work/scripts/patch-daemon-models.sh	2026-11-27 22:09:50
++++ work/scripts/patch-daemon-models.sh	2026-11-27 22:11:13
 @@ -39,7 +39,7 @@
          "slot": 1,
          "original_id": "claude-opus-4-8",
@@ -643,7 +643,28 @@ diff -ruN orig/scripts/patch-daemon-models.sh work/scripts/patch-daemon-models.s
  
  patches = []
  state_slots = []
-@@ -261,25 +312,31 @@
+@@ -218,18 +269,8 @@
+     new_name = fit_bytes(alias["display_name"], name_len, slot["default_name"])
+     previous = old_by_slot.get(slot["slot"], {})
+ 
+-    id_candidates = [
+-        slot["original_id"],
+-        previous.get("patched_id", ""),
+-        new_id,
+-    ]
+-    name_candidates = [
+-        slot["original_name"],
+-        previous.get("patched_name", ""),
+-        new_name,
+-    ]
+-    id_candidates = list(dict.fromkeys(c for c in id_candidates if c and len(c.encode("ascii")) == id_len))
+-    name_candidates = list(dict.fromkeys(c for c in name_candidates if c and len(c.encode("ascii")) == name_len))
++    id_candidates = [slot["original_id"]]
++    name_candidates = [slot["original_name"]]
+ 
+     patches.append((slot["slot"], "id", id_candidates, new_id))
+     patches.append((slot["slot"], "name", name_candidates, new_name))
+@@ -261,25 +302,31 @@
          + "\n".join(f"  - {item}" for item in missing)
      )
  
@@ -693,7 +714,7 @@ diff -ruN orig/scripts/patch-daemon-models.sh work/scripts/patch-daemon-models.s
  mode = target.stat().st_mode
  target.chmod(mode | stat.S_IXUSR)
  
-@@ -299,14 +356,18 @@
+@@ -299,14 +346,18 @@
      print(f"Patched {patched} model string occurrence(s) in {target}")
  else:
      print(f"Already patched: {target}")
