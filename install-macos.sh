@@ -17,7 +17,7 @@ BRIDGE_DMG_URL="https://github.com/Jyx0208/claude-science-api-bridge/releases/do
 BRIDGE_RELEASE_API_URL="https://api.github.com/repos/Jyx0208/claude-science-api-bridge/releases/tags/${BRIDGE_TAG}"
 BRIDGE_EXPECTED_SHA256="b175527ee64057de27c72deca231b06e55d4bccd9ef1ca854d89b5984d7b7a52"
 BRIDGE_MULTI_SLOT_PATCH_REL_PATH="patches/api-bridge-v0.3.1-multi-slots.patch"
-BRIDGE_MULTI_SLOT_PATCH_SHA256="214055cdb13cc27abf7a653e5e35106f73bbfa616c7050bb9ac2ab59f8b00934"
+BRIDGE_MULTI_SLOT_PATCH_SHA256="43b427c2888ee9ea171ad8db7d5770442dbe18275d248e1e19e0e761d5c2a04a"
 BRIDGE_PORT=9876
 BRIDGE_LABEL="com.byok.claude-science-proxy"
 

@@ -27,7 +27,7 @@
 ### 元信息与边界
 - **补丁文件**：`api-bridge-v0.3.1-multi-slots.patch`
 - **适用上游仓库与版本**：`https://github.com/Jyx0208/claude-science-api-bridge` @ `v0.3.1`
-- **补丁 SHA-256**：`214055cdb13cc27abf7a653e5e35106f73bbfa616c7050bb9ac2ab59f8b00934`
+- **补丁 SHA-256**：`43b427c2888ee9ea171ad8db7d5770442dbe18275d248e1e19e0e761d5c2a04a`
 - **增强内容**：
   1. 将 `/v1/models` 动态菜单槽位从 3 个扩展到 **10 个**（前 3 个使用 `opus / sonnet / haiku` 三家族最高版本 ID 实现一级菜单完整平铺直显，第 4～10 个自动进入「更多模型」下拉列表）。
   2. 自动将全小写连字符形式的裸模型 ID 转换为人类可读名称（如 `Gemini 4 Argon`、`Claude Opus 5.5`），避免被客户端过滤，并支持在控制台调整槽位顺序与自定义显示名。

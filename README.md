@@ -64,10 +64,9 @@ curl -fsSL https://raw.githubusercontent.com/kalic4/claude-science-easy-installe
 
 请按以下 4 步在本机完成配置（**请勿把 API Key 发给任何人或粘贴进命令行**）：
 
-1. 在控制台左侧或顶部的 **Providers** 区域点击添加或编辑供应商（如 DeepSeek、硅基流动 SiliconFlow Kimi、OpenAI 或自定义中转/聚合接口）。
-2. 在网页密码框中填入你自己的 **API Key** 与 **Base URL**。
-3. 点击 **「拉取模型列表」**，按喜好勾选 **1～10 个模型**（可用 `↑ / ↓` 调整槽位顺序），点击 **「保存并切换」**（或在「模型菜单」页点击「应用并补丁菜单」后再点「重启 Claude Science」）。
-4. 打开 **CC Switch** 应用，切换到左侧独立的 **`Claude Science`** 面板，即可看到已同步的供应商卡片并随时一键切换。
+1. 在控制台左侧或顶部的 **Providers** 区域点击添加供应商，填入你自己的 **API Key** 与 **Base URL** 并点击 **「保存并切换」**。
+2. 点击工具栏上的 **「⚡ 一键生成三套推荐配置」** 按钮：Bridge 会自动扫描该渠道的模型列表，为你一键生成 **「原版 Claude 家族 / 跨家族全能均衡 / 极致性价比」** 三套现成配置卡片，并自动同步到 **CC Switch** 的独立 `Claude Science` 面板！
+3. 平时无论是在 Bridge 控制台点击卡片，还是在 **CC Switch → `Claude Science` 面板**点一下切换按钮，即可随时在这三套阵容之间一键切换（点击「⟳ 重启 Claude Science」即可立即刷新客户端模型下拉菜单）。
 
 ---
 

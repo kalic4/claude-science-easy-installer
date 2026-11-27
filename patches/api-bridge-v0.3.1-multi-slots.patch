@@ -1,6 +1,6 @@
 diff -ruN orig/proxy.py work/proxy.py
 --- orig/proxy.py	2026-11-27 21:23:19
-+++ work/proxy.py	2026-11-27 21:55:40
++++ work/proxy.py	2026-11-27 22:07:52
 @@ -734,9 +734,16 @@
  
  
@@ -188,10 +188,266 @@ diff -ruN orig/proxy.py work/proxy.py
      for model in raw_models:
          model = _strip_model_suffix(model)
          if not model or model in seen:
+@@ -3266,18 +3371,108 @@
+     })
+ 
+ 
+-def activate_provider_profile(profile: dict) -> dict:
+-    profiles = [
+-        p for p in (config.provider_profiles or [])
+-        if isinstance(p, dict) and p.get("id") != profile["id"]
+-    ]
+-    profiles.append(profile)
++def activate_provider_profile(profile: dict, sync_ccswitch: bool = True) -> dict:
++    existing_list = [p for p in (config.provider_profiles or []) if isinstance(p, dict)]
++    profiles = []
++    replaced = False
++    for item in existing_list:
++        if item.get("id") == profile["id"]:
++            merged = dict(profile)
++            if (not merged.get("api_key") or is_masked_secret(merged.get("api_key"))) and item.get("api_key"):
++                merged["api_key"] = item["api_key"]
++            profiles.append(merged)
++            profile = merged
++            replaced = True
++        else:
++            profiles.append(item)
++    if not replaced:
++        profiles.append(profile)
+     update = profile_to_config_update(profile)
+     update["provider_profiles"] = profiles
+     config.update(update)
++    if sync_ccswitch and (CCSWITCH_DB_FILE := Path.home() / ".cc-switch" / "cc-switch.db").exists():
++        try:
++            run_ccswitch_integration(["--activate", "--no-backup"], timeout=15)
++        except Exception:
++            pass
+     return update
+ 
+ 
++RECOMMENDED_SUITE_SPECS = (
++    (
++        "claude",
++        "原版 Claude 家族",
++        [
++            [r"claude[-/ ]?sonnet[-/ ]?5[.-]5", r"claude[-/ ]?sonnet[-/ ]?5(?:$|[^0-9.-])", r"claude.*sonnet[-/ ]?4", r"claude.*sonnet"],
++            [r"claude[-/ ]?opus[-/ ]?5[.-]5", r"claude[-/ ]?opus[-/ ]?5(?:$|[^0-9.-])", r"claude[-/ ]?opus[-/ ]?4[.-]8", r"claude.*opus"],
++            [r"claude[-/ ]?haiku[-/ ]?5[.-]5", r"claude.*haiku"],
++            [r"claude[-/ ]?fable[-/ ]?5[.-]2", r"claude[-/ ]?fable"],
++            [r"claude[-/ ]?opus[-/ ]?5(?:$|[^0-9.-])", r"claude[-/ ]?opus[-/ ]?4[.-]8"],
++            [r"claude[-/ ]?sonnet[-/ ]?5(?:$|[^0-9.-])", r"claude[-/ ]?sonnet[-/ ]?4[.-]6"],
++        ],
++    ),
++    (
++        "balanced",
++        "跨家族全能均衡",
++        [
++            [r"claude[-/ ]?sonnet[-/ ]?5[.-]5", r"claude[-/ ]?sonnet[-/ ]?5(?:$|[^0-9.-])", r"gemini[-/ ]?4[-/ ]?neon", r"gpt[-/ ]?6[.-]2[-/ ]?sol", r"kimi[-/ ]?k3", r"qwen[-/ ]?4", r"gpt[-/ ]?4o(?:$|[^0-9a-z.-])"],
++            [r"gpt[-/ ]?6[.-]2[-/ ]?astra", r"gpt[-/ ]?6[-/ ]?astra", r"claude[-/ ]?fable[-/ ]?5[.-]2", r"claude[-/ ]?opus[-/ ]?5[.-]5", r"deepseek[-/ ]?v4[-/ ]?pro", r"deepseek[-/ ]?reasoner", r"(?:^|/)o3(?:$|[^0-9])"],
++            [r"gemini[-/ ]?4[-/ ]?carbon", r"gemini[-/ ]?4[-/ ]?argon", r"kimi[-/ ]?k2[.-]?6", r"qwen.*vl", r"gemini[-/ ]?4"],
++            [r"claude[-/ ]?fable[-/ ]?5[.-]2", r"claude[-/ ]?fable"],
++            [r"claude[-/ ]?opus[-/ ]?5[.-]5", r"claude[-/ ]?opus[-/ ]?5(?:$|[^0-9.-])"],
++            [r"gemini[-/ ]?4[-/ ]?neon", r"gemini[-/ ]?4[-/ ]?argon"],
++            [r"gpt[-/ ]?6[.-]2[-/ ]?sol", r"gpt[-/ ]?6[.-]1[-/ ]?sol"],
++            [r"deepseek[-/ ]?v4[.-]1[-/ ]?flash", r"deepseek[-/ ]?v4", r"deepseek[-/ ]?chat"],
++            [r"kimi[-/ ]?k3", r"qwen[-/ ]?4", r"grok[-/ ]?4[.-]7", r"grok[-/ ]?4"],
++        ],
++    ),
++    (
++        "value",
++        "极致性价比",
++        [
++            [r"deepseek[-/ ]?v4[.-]1[-/ ]?flash", r"deepseek[-/ ]?chat", r"gemini[-/ ]?4[-/ ]?neon", r"gpt[-/ ]?6[.-]2[-/ ]?sol", r"qwen[-/ ]?plus", r"glm[-/ ]?4[-/ ]?flash"],
++            [r"gpt[-/ ]?6[.-]2[-/ ]?sol", r"deepseek[-/ ]?v4[-/ ]?pro", r"deepseek[-/ ]?reasoner", r"gemini[-/ ]?4[-/ ]?neon", r"claude[-/ ]?sonnet[-/ ]?5[.-]5"],
++            [r"claude[-/ ]?haiku[-/ ]?5[.-]5", r"gemini[-/ ]?4[-/ ]?hydrogen", r"gemini.*flash", r"gpt[-/ ]?6[-/ ]?luna", r"gpt[-/ ]?4o[-/ ]?mini"],
++            [r"gemini[-/ ]?4[-/ ]?neon", r"kimi[-/ ]?k3", r"kimi[-/ ]?k2[.-]?6", r"qwen[-/ ]?4", r"qwen.*vl"],
++            [r"gemini[-/ ]?4[-/ ]?argon", r"gemini[-/ ]?4[-/ ]?carbon"],
++            [r"claude[-/ ]?sonnet[-/ ]?5[.-]5", r"claude[-/ ]?sonnet[-/ ]?5(?:$|[^0-9.-])"],
++            [r"claude[-/ ]?opus[-/ ]?5[.-]5", r"gpt[-/ ]?6[.-]2[-/ ]?astra"],
++        ],
++    ),
++)
++
++SUITE_SUFFIX_RE = re.compile(r"\s*·\s*(?:原版 Claude 家族|跨家族全能均衡|极致性价比)$")
++
++
++def select_models_for_suite(catalog_models: list[dict], role_groups: list[list[str]]) -> list[dict]:
++    normalized = normalize_model_entries(catalog_models)
++    if not normalized:
++        return []
++    picked: list[dict] = []
++    seen: set[str] = set()
++    for patterns in role_groups:
++        if len(picked) >= len(CLAUDE_COMPAT_MENU_SLOTS):
++            break
++        hit = None
++        for pat in patterns:
++            rx = re.compile(pat, re.IGNORECASE)
++            for item in normalized:
++                m_key = item["model"].lower()
++                if m_key in seen:
++                    continue
++                if rx.search(m_key):
++                    hit = item
++                    break
++            if hit:
++                break
++        if hit:
++            seen.add(hit["model"].lower())
++            picked.append(hit)
++    if not picked:
++        picked = normalized[: min(3, len(CLAUDE_COMPAT_MENU_SLOTS))]
++    return picked[: len(CLAUDE_COMPAT_MENU_SLOTS)]
++
++
+ @app.get("/api/provider-profiles")
+ async def api_provider_profiles():
+     profiles = []
+@@ -3346,6 +3541,120 @@
+         return {"ok": False, "error": "Profile not found"}
+     activate_provider_profile(profile)
+     return {"ok": True, "active_profile_id": profile_id}
++
++
++@app.post("/api/provider-profiles/{profile_id}/generate-suites")
++async def api_generate_recommended_suites(profile_id: str, request: Request):
++    body = {}
++    try:
++        raw_body = await request.body()
++        if raw_body:
++            parsed = json.loads(raw_body)
++            if isinstance(parsed, dict):
++                body = parsed
++    except Exception:
++        body = {}
++
++    raw_profiles = [p for p in (config.provider_profiles or []) if isinstance(p, dict)]
++    source = next((p for p in raw_profiles if p.get("id") == profile_id), None)
++    if not source and profile_id == "current":
++        active_id = str(config.active_profile_id or "").strip()
++        source = next((p for p in raw_profiles if p.get("id") == active_id), None) or (raw_profiles[0] if raw_profiles else None)
++    if not source:
++        return {"ok": False, "error": "未找到基础 Provider 配置，请先添加并保存至少一个 Provider。"}
++
++    backend = str(source.get("backend") or config.default_backend or "custom").strip().lower()
++    if backend not in {"deepseek", "openai", "custom"}:
++        backend = "custom"
++    api_key = str(source.get("api_key") or "").strip()
++    if not api_key or is_masked_secret(api_key):
++        api_key = configured_api_key_for_backend(backend)
++    base_url = str(source.get("base_url") or config_base_for_backend(backend) or "").strip()
++    upstream_mode = normalize_upstream_mode(source.get("upstream_mode") or config_mode_for_backend(backend) or "openai")
++    models_url = str(source.get("models_url") or "").strip()
++    is_full_url = bool(source.get("is_full_url") or False)
++    if not api_key:
++        return {"ok": False, "error": "该 Provider 尚未配置可用 API Key。"}
++    if not base_url:
++        return {"ok": False, "error": "该 Provider 缺少 Base URL。"}
++
++    catalog = []
++    fetched = await fetch_models_from_upstream(base_url, api_key, upstream_mode, is_full_url, models_url)
++    if fetched.get("ok") and fetched.get("models"):
++        catalog = normalize_model_entries(fetched["models"])
++    if not catalog:
++        catalog = normalize_model_entries(source.get("models") or [])
++    if not catalog:
++        return {"ok": False, "error": fetched.get("error") or "无法获取该渠道的模型列表，请先确认 Base URL 与 Key 可用。"}
++
++    base_id = re.sub(r"-suite-(?:claude|balanced|value)$", "", str(source.get("id") or f"profile-{backend}"))
++    base_label = SUITE_SUFFIX_RE.sub("", str(source.get("label") or backend).strip()) or "Provider"
++
++    generated_profiles: list[dict] = []
++    for suite_key, suite_title, role_groups in RECOMMENDED_SUITE_SPECS:
++        suite_models = select_models_for_suite(catalog, role_groups)
++        if not suite_models:
++            continue
++        suite_profile = normalize_provider_profile({
++            "id": f"{base_id}-suite-{suite_key}",
++            "label": f"{base_label} · {suite_title}",
++            "backend": backend,
++            "base_url": base_url,
++            "upstream_mode": upstream_mode,
++            "api_key": api_key,
++            "default_model": suite_models[0]["model"],
++            "models": suite_models,
++            "model_menu_strategy": "claude_compatible",
++            "inline_image_policy": recommended_inline_image_policy(backend, suite_models, "auto"),
++            "models_url": models_url,
++            "is_full_url": is_full_url,
++            "model_token_caps": source.get("model_token_caps") if isinstance(source.get("model_token_caps"), dict) else {},
++        })
++        generated_profiles.append(suite_profile)
++
++    if not generated_profiles:
++        return {"ok": False, "error": "未能从模型目录匹配出推荐配置。"}
++
++    replace_ids = {p["id"] for p in generated_profiles}
++    keep_original = bool(body.get("keep_original", False))
++    if not keep_original and re.sub(r"-suite-(?:claude|balanced|value)$", "", str(source.get("id") or "")) == base_id:
++        replace_ids.add(str(source.get("id") or ""))
++
++    next_profiles: list[dict] = []
++    inserted = False
++    for existing in raw_profiles:
++        eid = str(existing.get("id") or "")
++        if eid in replace_ids:
++            if not inserted:
++                next_profiles.extend(generated_profiles)
++                inserted = True
++            continue
++        next_profiles.append(existing)
++    if not inserted:
++        next_profiles.extend(generated_profiles)
++
++    activate_key = str(body.get("activate_suite") or "balanced").strip().lower()
++    target_active = next(
++        (p for p in generated_profiles if p["id"].endswith(f"-suite-{activate_key}")),
++        generated_profiles[0],
++    )
++    config.update({"provider_profiles": next_profiles})
++    activate_provider_profile(target_active, sync_ccswitch=True)
++
++    return {
++        "ok": True,
++        "active_profile_id": target_active["id"],
++        "catalog_count": len(catalog),
++        "suites": [
++            {
++                "id": p["id"],
++                "label": p["label"],
++                "default_model": p["default_model"],
++                "models": p["models"],
++            }
++            for p in generated_profiles
++        ],
++    }
+ 
+ 
+ @app.post("/api/ccswitch/apply-provider")
 diff -ruN orig/scripts/integrate-ccswitch.py work/scripts/integrate-ccswitch.py
 --- orig/scripts/integrate-ccswitch.py	2026-11-27 21:23:19
-+++ work/scripts/integrate-ccswitch.py	2026-11-27 21:25:30
-@@ -205,7 +205,7 @@
++++ work/scripts/integrate-ccswitch.py	2026-11-27 22:09:52
+@@ -165,18 +165,7 @@
+ 
+ 
+ def ordered_bridge_profiles(cfg: dict[str, Any]) -> list[dict[str, Any]]:
+-    profiles = bridge_profiles(cfg)
+-    active_id = str(cfg.get("active_profile_id") or "").strip()
+-    if not active_id:
+-        return profiles
+-    ordered = sorted(
+-        enumerate(profiles),
+-        key=lambda item: (
+-            0 if str(item[1].get("id") or "").strip() == active_id else 1,
+-            item[0],
+-        ),
+-    )
+-    return [profile for _, profile in ordered]
++    return bridge_profiles(cfg)
+ 
+ 
+ def rows_from_bridge_profiles(cfg: dict[str, Any], app_type: str) -> dict[str, dict[str, Any]]:
+@@ -205,7 +194,7 @@
          role_models = [m["model"] for m in models]
          env["ANTHROPIC_DEFAULT_OPUS_MODEL"] = role_models[0]
          env["ANTHROPIC_DEFAULT_SONNET_MODEL"] = role_models[min(1, len(role_models) - 1)]
@@ -200,7 +456,25 @@ diff -ruN orig/scripts/integrate-ccswitch.py work/scripts/integrate-ccswitch.py
          env["ANTHROPIC_DEFAULT_FABLE_MODEL"] = role_models[0]
          for key in [
              "ANTHROPIC_DEFAULT_OPUS_MODEL",
-@@ -233,6 +233,7 @@
+@@ -215,6 +204,8 @@
+         ]:
+             env[key + "_NAME"] = env[key]
+ 
++        top_preview = " / ".join(m["display_name"] for m in models[:3])
++        extra_note = f"（共 {len(models)} 个槽位）" if len(models) > 3 else f"（共 {len(models)} 个槽位）"
+         rows[provider_id] = {
+             "id": provider_id,
+             "name": str(profile.get("label") or profile.get("name") or provider_id).strip(),
+@@ -222,7 +213,7 @@
+             "website_url": str(profile.get("website_url") or profile.get("homepage") or "http://127.0.0.1:9876/dashboard"),
+             "category": "custom",
+             "created_at": now_ms(),
+-            "notes": "Claude Science Provider，由 Claude Science API Bridge 同步到 CC Switch。",
++            "notes": f"顶层直显: {top_preview}{extra_note} · 由 Claude Science API Bridge 同步。",
+             "icon": "claude",
+             "icon_color": "#2563eb",
+             "base_url": base_url,
+@@ -233,6 +224,7 @@
                  "apiFormat": "anthropic" if upstream_mode in {"anthropic", "native", "passthrough"} else "openai_chat",
                  "managedBy": "claude-science-api-bridge",
                  "bridgeProfileId": str(profile.get("id") or ""),
@@ -208,9 +482,35 @@ diff -ruN orig/scripts/integrate-ccswitch.py work/scripts/integrate-ccswitch.py
                  "inlineImagePolicy": str(profile.get("inline_image_policy") or cfg.get("inline_image_policy") or "auto"),
              },
          }
+@@ -479,10 +471,14 @@
+             for app_type in app_types:
+                 app_rows = rows_from_bridge_profiles(cfg, app_type) if app_type == CLAUDE_SCIENCE_APP_TYPE else {PROVIDER_ID: rows[app_type]}
+                 cleanup_managed_providers(con, app_type, set(app_rows.keys()))
+-                first = True
++                active_pid = profile_provider_id(str(cfg.get("active_profile_id") or "").strip()) if cfg.get("active_profile_id") else ""
++                target_active_id = active_pid if active_pid in app_rows else next(iter(app_rows.keys()), "")
++                if activate and app_rows:
++                    con.execute("update providers set is_current = 0 where app_type = ?", (app_type,))
+                 for row in app_rows.values():
+-                    save_provider(con, app_type, row, activate and first)
+-                    if first:
++                    is_target = bool(activate and row["id"] == target_active_id)
++                    save_provider(con, app_type, row, is_target)
++                    if row["id"] == target_active_id:
+                         current_by_app[app_type] = row["id"]
+                     written.append({
+                         "app_type": app_type,
+@@ -490,7 +486,6 @@
+                         "name": row["name"],
+                         "base_url": display_url(row["base_url"]),
+                     })
+-                    first = False
+     finally:
+         con.close()
+ 
 diff -ruN orig/scripts/patch-daemon-models.sh work/scripts/patch-daemon-models.sh
 --- orig/scripts/patch-daemon-models.sh	2026-11-27 21:23:19
-+++ work/scripts/patch-daemon-models.sh	2026-11-27 21:32:03
++++ work/scripts/patch-daemon-models.sh	2026-11-27 22:09:50
 @@ -39,7 +39,7 @@
          "slot": 1,
          "original_id": "claude-opus-4-8",
@@ -343,7 +643,57 @@ diff -ruN orig/scripts/patch-daemon-models.sh work/scripts/patch-daemon-models.s
  
  patches = []
  state_slots = []
-@@ -299,14 +350,18 @@
+@@ -261,25 +312,31 @@
+         + "\n".join(f"  - {item}" for item in missing)
+     )
+ 
+-patched = 0
+-with target.open("r+b") as f:
+-    for _slot_no, _kind, candidates, new_value in patches:
+-        new_bytes = new_value.encode("ascii")
+-        for candidate in candidates:
+-            old_bytes = candidate.encode("ascii")
+-            if old_bytes == new_bytes:
+-                continue
+-            start = 0
+-            while True:
+-                idx = data.find(old_bytes, start)
+-                if idx < 0:
+-                    break
+-                f.seek(idx)
+-                f.write(new_bytes)
+-                data = data[:idx] + new_bytes + data[idx + len(old_bytes):]
+-                patched += 1
+-                start = idx + len(new_bytes)
++write_ops = []
++occupied = []
++for _slot_no, _kind, candidates, new_value in patches:
++    new_bytes = new_value.encode("ascii")
++    for candidate in candidates:
++        old_bytes = candidate.encode("ascii")
++        start = 0
++        while True:
++            idx = data.find(old_bytes, start)
++            if idx < 0:
++                break
++            end = idx + len(old_bytes)
++            if not any(not (end <= s or idx >= e) for s, e in occupied):
++                occupied.append((idx, end))
++                if old_bytes != new_bytes:
++                    write_ops.append((idx, new_bytes))
++            start = end
+ 
++patched = len(write_ops)
++if write_ops:
++    buf = bytearray(data)
++    for idx, new_bytes in write_ops:
++        buf[idx : idx + len(new_bytes)] = new_bytes
++    target.write_bytes(bytes(buf))
++
+ mode = target.stat().st_mode
+ target.chmod(mode | stat.S_IXUSR)
+ 
+@@ -299,14 +356,18 @@
      print(f"Patched {patched} model string occurrence(s) in {target}")
  else:
      print(f"Already patched: {target}")
@@ -394,8 +744,16 @@ diff -ruN orig/scripts/start-claude-science.sh work/scripts/start-claude-science
  
 diff -ruN orig/static/dashboard.html work/static/dashboard.html
 --- orig/static/dashboard.html	2026-11-27 21:23:19
-+++ work/static/dashboard.html	2026-11-27 21:55:42
-@@ -407,8 +407,8 @@
++++ work/static/dashboard.html	2026-11-27 22:07:54
+@@ -399,6 +399,7 @@
+ 
+       <div class="toolbar">
+         <div class="search"><input type="text" id="providerSearch" placeholder="搜索 Provider" oninput="renderProviderList()"></div>
++        <button class="btn primary" onclick="generateSuites('current')" id="genSuitesBtn" title="基于当前激活 Provider 的模型列表自动生成：原版 Claude 家族 / 跨家族全能均衡 / 极致性价比 三套配置并同步 CC Switch">⚡ 一键生成三套推荐配置</button>
+       </div>
+       <div id="providerListWrap"></div>
+     </section>
+@@ -407,8 +408,8 @@
      <section class="view" id="view-models">
        <div class="view-head">
          <div>
@@ -406,7 +764,16 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
          </div>
        </div>
  
-@@ -442,21 +442,21 @@
+@@ -439,24 +440,30 @@
+       <div class="panel" id="modelPickerPanel" style="display:none">
+         <div class="panel-head"><div class="panel-title"><span class="ico">☑</span> 选择模型</div><span class="panel-sub" id="pickerSummary"></span></div>
+         <div class="panel-body">
++          <div class="btn-row" style="margin-bottom:10px;align-items:center">
++            <span style="font-size:12px;color:var(--text-dim)">一键套用推荐阵容：</span>
++            <button type="button" class="btn sm" onclick="applyPresetSuiteToMv('claude')">✦ 原版 Claude 家族</button>
++            <button type="button" class="btn sm" onclick="applyPresetSuiteToMv('balanced')">✦ 跨家族全能均衡</button>
++            <button type="button" class="btn sm" onclick="applyPresetSuiteToMv('value')">✦ 极致性价比</button>
++          </div>
            <div id="modelPicker"></div>
            <div class="section-divider" style="margin:14px 0"></div>
            <div class="field" style="margin-bottom:14px">
@@ -433,16 +800,22 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
            <tbody id="curMapBody"></tbody></table></div>
          </div>
        </div>
-@@ -642,7 +642,7 @@
+@@ -642,9 +649,12 @@
          <div class="hint">默认保留图片；Kimi K2.6、Qwen3-VL、GPT-4o 等视觉模型会直接收到图片。只有确认上游是纯文本模型时再改为忽略。</div>
        </div>
        <div class="field">
 -        <label>模型（映射到 Claude Science 的 Opus / Sonnet 槽位）</label>
+-        <div class="btn-row" style="margin-bottom:8px">
 +        <label>模型槽位（最多勾选 10 个：前 3 个常驻顶层菜单，第 4～10 个收纳在「更多模型」）</label>
-         <div class="btn-row" style="margin-bottom:8px">
++        <div class="btn-row" style="margin-bottom:8px;flex-wrap:wrap">
            <button class="btn sm" onclick="modalFetchModels()" id="mFetchBtn">↓ 拉取模型列表</button>
++          <button type="button" class="btn sm" onclick="applyPresetSuiteToModal('claude')">✦ 原版 Claude</button>
++          <button type="button" class="btn sm" onclick="applyPresetSuiteToModal('balanced')">✦ 全能均衡</button>
++          <button type="button" class="btn sm" onclick="applyPresetSuiteToModal('value')">✦ 极致性价比</button>
            <span class="hint" id="mFetchHint" style="align-self:center;color:var(--text-faint)"></span>
-@@ -668,8 +668,34 @@
+         </div>
+         <div class="modal-picker" id="mPicker"><div class="empty">选择预设会自动带入推荐模型；或填好 Key 后点「拉取模型列表」。</div></div>
+@@ -668,8 +678,34 @@
    { id: 'advanced', label: '高级设置', ico: '⚙' },
    { id: 'logs', label: '诊断日志', ico: '≣' },
  ];
@@ -479,7 +852,7 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
  let currentConfig = {};
  let healthInfo = {};
  let providerPresets = {};
-@@ -682,7 +708,7 @@
+@@ -682,7 +718,7 @@
  let updateInstallTimer = null;
  let lastInstallStatus = '';
  // modal state
@@ -488,7 +861,7 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
  
  // ════════════════════════ Helpers ════════════════════════
  function $(id) { return document.getElementById(id); }
-@@ -979,8 +1005,10 @@
+@@ -979,8 +1015,10 @@
  
    wrap.innerHTML = bannerHtml + '<div class="prov-list">' + list.map(p => {
      const active = isProfileActive(p);
@@ -501,7 +874,113 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
      const proto = p.upstream_mode === 'anthropic' ? 'Anthropic 原生' : 'OpenAI 兼容';
      const idA = jsArg(p.id);
      return `<div class="prov ${active ? 'active' : ''}" onclick="switchToProfile(${idA})">
-@@ -1036,7 +1064,8 @@
+@@ -991,6 +1029,7 @@
+         <div class="prov-models">${badges}</div>
+       </div>
+       <div class="prov-actions" onclick="event.stopPropagation()">
++        <button class="btn sm icon" title="一键生成三套推荐配置（Claude家族 / 全能均衡 / 性价比）" onclick="generateSuites(${idA})">⚡</button>
+         <button class="btn sm icon" title="编辑" onclick="openProviderModal('edit', ${idA})">✎</button>
+         <button class="btn sm icon" title="复制" onclick="duplicateProvider(${idA})">⧉</button>
+         <button class="btn sm icon danger" title="删除" onclick="deleteProvider(${idA})">🗑</button>
+@@ -1001,11 +1040,96 @@
+ async function switchToProfile(id) {
+   const res = await api(`/api/provider-profiles/${encodeURIComponent(id)}/activate`, { method: 'POST' });
+   if (res.ok) {
+-    toast('已切换 Provider', 'success');
++    toast('已切换配置（已同步 CC Switch，如需刷新客户端下拉菜单名称请点重启 Claude Science）', 'success');
+     await Promise.all([loadConfig(), loadProviderData(), loadHealth()]);
+     loadMenuModels();
+   } else { toast('切换失败：' + (res.error || ''), 'error'); }
+ }
++async function generateSuites(profileId = 'current') {
++  const btn = $('genSuitesBtn');
++  if (btn) { btn.disabled = true; btn.dataset.oldText = btn.textContent; btn.textContent = '生成中…'; }
++  toast('正在拉取该渠道可用模型并生成三套推荐配置…', 'info');
++  try {
++    const res = await api(`/api/provider-profiles/${encodeURIComponent(profileId)}/generate-suites`, {
++      method: 'POST',
++      body: JSON.stringify({ activate_suite: 'balanced' }),
++    });
++    if (res.ok) {
++      const names = (res.suites || []).map(s => s.label).join(' / ');
++      toast(`已生成并同步 CC Switch：${names}`, 'success');
++      await Promise.all([loadConfig(), loadProviderData(), loadHealth()]);
++      loadMenuModels();
++    } else {
++      toast('生成失败：' + (res.error || ''), 'error');
++    }
++  } catch (e) {
++    toast('生成失败：' + e.message, 'error');
++  } finally {
++    if (btn) { btn.disabled = false; btn.textContent = btn.dataset.oldText || '⚡ 一键生成三套推荐配置'; }
++  }
++}
++const SUITE_ROLE_PATTERNS = {
++  claude: [
++    [/claude[-/ ]?sonnet[-/ ]?5[.-]5/i, /claude[-/ ]?sonnet[-/ ]?5(?:$|[^0-9.-])/i, /claude.*sonnet[-/ ]?4/i, /claude.*sonnet/i],
++    [/claude[-/ ]?opus[-/ ]?5[.-]5/i, /claude[-/ ]?opus[-/ ]?5(?:$|[^0-9.-])/i, /claude[-/ ]?opus[-/ ]?4[.-]8/i, /claude.*opus/i],
++    [/claude[-/ ]?haiku[-/ ]?5[.-]5/i, /claude.*haiku/i],
++    [/claude[-/ ]?fable[-/ ]?5[.-]2/i, /claude[-/ ]?fable/i],
++    [/claude[-/ ]?opus[-/ ]?5(?:$|[^0-9.-])/i, /claude[-/ ]?opus[-/ ]?4[.-]8/i],
++    [/claude[-/ ]?sonnet[-/ ]?5(?:$|[^0-9.-])/i, /claude[-/ ]?sonnet[-/ ]?4[.-]6/i],
++  ],
++  balanced: [
++    [/claude[-/ ]?sonnet[-/ ]?5[.-]5/i, /claude[-/ ]?sonnet[-/ ]?5(?:$|[^0-9.-])/i, /gemini[-/ ]?4[-/ ]?neon/i, /gpt[-/ ]?6[.-]2[-/ ]?sol/i, /kimi[-/ ]?k3/i, /qwen[-/ ]?4/i, /gpt[-/ ]?4o(?:$|[^0-9a-z.-])/i],
++    [/gpt[-/ ]?6[.-]2[-/ ]?astra/i, /gpt[-/ ]?6[-/ ]?astra/i, /claude[-/ ]?fable[-/ ]?5[.-]2/i, /claude[-/ ]?opus[-/ ]?5[.-]5/i, /deepseek[-/ ]?v4[-/ ]?pro/i, /deepseek[-/ ]?reasoner/i, /(?:^|\/)o3(?:$|[^0-9])/i],
++    [/gemini[-/ ]?4[-/ ]?carbon/i, /gemini[-/ ]?4[-/ ]?argon/i, /kimi[-/ ]?k2[.-]?6/i, /qwen.*vl/i, /gemini[-/ ]?4/i],
++    [/claude[-/ ]?fable[-/ ]?5[.-]2/i, /claude[-/ ]?fable/i],
++    [/claude[-/ ]?opus[-/ ]?5[.-]5/i, /claude[-/ ]?opus[-/ ]?5(?:$|[^0-9.-])/i],
++    [/gemini[-/ ]?4[-/ ]?neon/i, /gemini[-/ ]?4[-/ ]?argon/i],
++    [/gpt[-/ ]?6[.-]2[-/ ]?sol/i, /gpt[-/ ]?6[.-]1[-/ ]?sol/i],
++    [/deepseek[-/ ]?v4[.-]1[-/ ]?flash/i, /deepseek[-/ ]?v4/i, /deepseek[-/ ]?chat/i],
++    [/kimi[-/ ]?k3/i, /qwen[-/ ]?4/i, /grok[-/ ]?4[.-]7/i, /grok[-/ ]?4/i],
++  ],
++  value: [
++    [/deepseek[-/ ]?v4[.-]1[-/ ]?flash/i, /deepseek[-/ ]?chat/i, /gemini[-/ ]?4[-/ ]?neon/i, /gpt[-/ ]?6[.-]2[-/ ]?sol/i, /qwen[-/ ]?plus/i, /glm[-/ ]?4[-/ ]?flash/i],
++    [/gpt[-/ ]?6[.-]2[-/ ]?sol/i, /deepseek[-/ ]?v4[-/ ]?pro/i, /deepseek[-/ ]?reasoner/i, /gemini[-/ ]?4[-/ ]?neon/i, /claude[-/ ]?sonnet[-/ ]?5[.-]5/i],
++    [/claude[-/ ]?haiku[-/ ]?5[.-]5/i, /gemini[-/ ]?4[-/ ]?hydrogen/i, /gemini.*flash/i, /gpt[-/ ]?6[-/ ]?luna/i, /gpt[-/ ]?4o[-/ ]?mini/i],
++    [/gemini[-/ ]?4[-/ ]?neon/i, /kimi[-/ ]?k3/i, /kimi[-/ ]?k2[.-]?6/i, /qwen[-/ ]?4/i, /qwen.*vl/i],
++    [/gemini[-/ ]?4[-/ ]?argon/i, /gemini[-/ ]?4[-/ ]?carbon/i],
++    [/claude[-/ ]?sonnet[-/ ]?5[.-]5/i, /claude[-/ ]?sonnet[-/ ]?5(?:$|[^0-9.-])/i],
++    [/claude[-/ ]?opus[-/ ]?5[.-]5/i, /gpt[-/ ]?6[.-]2[-/ ]?astra/i],
++  ],
++};
++function pickSuiteModelIds(catalog, suiteKey) {
++  const groups = SUITE_ROLE_PATTERNS[suiteKey] || [];
++  const picked = [], seen = new Set();
++  for (const patterns of groups) {
++    if (picked.length >= SLOT_IDS.length) break;
++    let hit = null;
++    for (const rx of patterns) {
++      hit = (catalog || []).find(m => !seen.has(String(m.id).toLowerCase()) && rx.test(String(m.id || m.model || '').toLowerCase()));
++      if (hit) break;
++    }
++    if (hit) { seen.add(String(hit.id).toLowerCase()); picked.push(hit.id); }
++  }
++  return picked;
++}
++function applyPresetSuiteToModal(suiteKey) {
++  if (!modal.models.length) { toast('请先点击「↓ 拉取模型列表」后再套用推荐组合', 'info'); return; }
++  const ids = pickSuiteModelIds(modal.models, suiteKey);
++  if (!ids.length) { toast('当前模型列表中未匹配到该流派的推荐模型', 'info'); return; }
++  modal.order = ids.slice(0, SLOT_IDS.length);
++  modal.selected = new Set(modal.order);
++  $('mFetchHint').textContent = `已套用推荐阵容（${modal.order.length}/${SLOT_IDS.length} 槽位）`;
++  renderModalPicker();
++}
++function applyPresetSuiteToMv(suiteKey) {
++  if (!mvModels.length) { toast('请先点击「↓ 获取模型列表」', 'info'); return; }
++  const ids = pickSuiteModelIds(mvModels, suiteKey);
++  if (!ids.length) { toast('当前模型列表中未匹配到该流派的推荐模型', 'info'); return; }
++  mvOrder = ids.slice(0, SLOT_IDS.length);
++  mvSelected = new Set(mvOrder);
++  renderMvPicker();
++  toast(`已勾选 ${mvOrder.length} 个推荐槽位，点下方「应用」保存`, 'success');
++}
+ async function duplicateProvider(id) {
+   const p = providerProfiles.find(x => x.id === id);
+   if (!p) return;
+@@ -1036,7 +1160,8 @@
    $('mImage').value = currentConfig.inline_image_policy || 'preserve';
    $('mKeyHint').textContent = '留空则沿用当前后端已配置的 Key；或粘贴新的 Key。';
    modal.models = (currentConfig.model_aliases || []).map(a => ({ id: a.model, model: a.model, display_name: a.display_name, owned_by: '' }));
@@ -511,7 +990,7 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
    renderModalPicker();
  }
  
-@@ -1053,7 +1082,7 @@
+@@ -1053,7 +1178,7 @@
         <span class="pt">自定义</span><span class="ps">手动填写</span></button>`;
  }
  function openProviderModal(mode, id) {
@@ -520,7 +999,7 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
    $('modalTitle').textContent = mode === 'edit' ? '编辑 Provider' : '添加 Provider';
    $('mDeleteBtn').style.display = mode === 'edit' ? '' : 'none';
    $('presetField').style.display = mode === 'edit' ? 'none' : '';
-@@ -1072,7 +1101,8 @@
+@@ -1072,7 +1197,8 @@
        modal.maskedKey = p.api_key || '';
        $('mKey').placeholder = p.api_key ? '已配置，留空保持不变' : 'sk-...';
        modal.models = profileModels(p).map(m => ({ id: m.id || m.model, model: m.id || m.model, display_name: m.display_name, owned_by: '' }));
@@ -530,7 +1009,7 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
      }
    }
    renderModalPicker();
-@@ -1091,7 +1121,8 @@
+@@ -1091,7 +1217,8 @@
    $('mBase').value = p.base_url || '';
    $('mImage').value = p.inline_image_policy || 'preserve';
    modal.models = (p.model_aliases || []).map(a => ({ id: a.model, model: a.model, display_name: a.display_name, owned_by: '' }));
@@ -540,7 +1019,7 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
    renderModalPicker();
    $('mFetchHint').textContent = '已带入推荐模型，填好 Key 可再「拉取模型列表」。';
  }
-@@ -1107,19 +1138,24 @@
+@@ -1107,19 +1234,24 @@
      if (key) payload.api_key = key; else if (modal.profileId) payload.profile_id = modal.profileId;
      const res = await api('/api/fetch-models', { method: 'POST', body: JSON.stringify(payload) });
      if (res.ok) {
@@ -573,7 +1052,7 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
        toast(`已获取 ${modal.models.length} 个模型`, 'success');
      } else { $('mFetchHint').textContent = res.error || '获取失败'; toast('获取失败：' + (res.error || ''), 'error'); }
    } finally { btn.disabled = false; btn.textContent = '↓ 拉取模型列表'; }
-@@ -1130,22 +1166,51 @@
+@@ -1130,22 +1262,51 @@
      box.innerHTML = '<div class="empty">选择预设会自动带入推荐模型；或填好 Key 后点「拉取模型列表」。</div>';
      return;
    }
@@ -629,7 +1108,7 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
  }
  async function saveProviderModal(activate) {
    const label = $('mName').value.trim();
-@@ -1196,19 +1261,24 @@
+@@ -1196,19 +1357,24 @@
    if (isNonChatModel(m)) return false;
    const text = modelCapabilityText(m);
    return [
@@ -655,7 +1134,7 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
      /vision/,
      /visual/,
      /multi[-/ ]?modal/,
-@@ -1267,38 +1337,48 @@
+@@ -1267,38 +1433,48 @@
  function renderCurrentMapping() {
    const aliases = currentConfig.model_aliases || [];
    $('curMapBody').innerHTML = aliases.length
@@ -715,7 +1194,7 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
      </label>`;
    };
    let html = '';
-@@ -1308,18 +1388,59 @@
+@@ -1308,18 +1484,59 @@
    $('modelPickerPanel').style.display = 'block';
    updateMvPreview();
  }
@@ -783,7 +1262,7 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
    const hasVision = models.some(isVisionModel);
    const inlinePolicy = hasVision ? 'preserve' : (currentConfig.inline_image_policy || 'auto');
    if (imagePolicyWantsVision(inlinePolicy, $('modelFetchProvider').value) && !hasVision) {
-@@ -1328,9 +1449,9 @@
+@@ -1328,9 +1545,9 @@
    }
    const res = await api('/api/apply-models', { method: 'POST', body: JSON.stringify({ provider: $('modelFetchProvider').value, models, model_menu_strategy: currentConfig.model_menu_strategy || 'claude_compatible', inline_image_policy: inlinePolicy }) });
    if (!res.ok) { toast('应用失败：' + (res.error || ''), 'error'); return; }
@@ -795,7 +1274,7 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
  }
  
  // ════════════════════════ Quick actions ════════════════════════
-@@ -1338,7 +1459,7 @@
+@@ -1338,7 +1555,7 @@
    const btn = $('testBtn'), box = $('testResult');
    const aliases = currentConfig.model_aliases || [];
    const alias = aliases[0] || null;
