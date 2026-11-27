@@ -1,6 +1,6 @@
 diff -ruN orig/proxy.py work/proxy.py
 --- orig/proxy.py	2026-11-27 21:23:19
-+++ work/proxy.py	2026-11-27 21:25:22
++++ work/proxy.py	2026-11-27 21:55:40
 @@ -734,9 +734,16 @@
  
  
@@ -121,7 +121,33 @@ diff -ruN orig/proxy.py work/proxy.py
  
  
  def _model_text_for_capability(model) -> str:
-@@ -900,7 +987,8 @@
+@@ -821,19 +908,24 @@
+         return False
+ 
+     vision_patterns = (
++        r"kimi[-/ ]?k3",
+         r"kimi[-/ ]?k2[.-]?6",
+         r"kimi[-/ ]?k2[.-]?5",
+         r"moonshot[-/ ]?v\d+.*vision",
++        r"qwen[-/ ]?4",
+         r"qwen\d*(?:[.-]\d+)?[-/ ]?vl",
+         r"qwen[-/ ]?vl",
+         r"internvl",
+         r"glm[-/ ]?\d+(?:[.-]\d+)?v",
++        r"deepseek[-/ ]?v4",
+         r"gpt[-/ ]?4o",
+         r"gpt[-/ ]?4[.-]?1",
+-        r"gpt[-/ ]?5",
++        r"gpt[-/ ]?[56]",
+         r"\bo[34](?:[-/ ]|$)",
+         r"gemini",
++        r"grok[-/ ]?4",
+         r"claude[-/ ]?3",
++        r"claude[-/ ]?(?:opus|sonnet|haiku|fable)[-/ ]?[45]",
+         r"vision",
+         r"visual",
+         r"multi[-/ ]?modal",
+@@ -900,7 +992,8 @@
              owned_by = ""
          elif isinstance(item, dict):
              model = str(item.get("model") or item.get("id") or item.get("name") or "").strip()
@@ -131,7 +157,7 @@ diff -ruN orig/proxy.py work/proxy.py
              owned_by = str(item.get("owned_by") or item.get("ownedBy") or "").strip()
          else:
              continue
-@@ -1177,9 +1265,10 @@
+@@ -1177,9 +1270,10 @@
          if backend not in {"", "deepseek", "openai", "custom"}:
              continue
          model = str(item.get("model") or alias_id).strip()
@@ -144,7 +170,7 @@ diff -ruN orig/proxy.py work/proxy.py
          normalized.append({
              "id": alias_id,
              "backend": backend,
-@@ -3237,6 +3326,17 @@
+@@ -3237,6 +3331,17 @@
      ]
      seen = set()
      models = []
@@ -368,7 +394,7 @@ diff -ruN orig/scripts/start-claude-science.sh work/scripts/start-claude-science
  
 diff -ruN orig/static/dashboard.html work/static/dashboard.html
 --- orig/static/dashboard.html	2026-11-27 21:23:19
-+++ work/static/dashboard.html	2026-11-27 21:28:45
++++ work/static/dashboard.html	2026-11-27 21:55:42
 @@ -407,8 +407,8 @@
      <section class="view" id="view-models">
        <div class="view-head">
@@ -603,7 +629,33 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
  }
  async function saveProviderModal(activate) {
    const label = $('mName').value.trim();
-@@ -1267,38 +1332,48 @@
+@@ -1196,19 +1261,24 @@
+   if (isNonChatModel(m)) return false;
+   const text = modelCapabilityText(m);
+   return [
++    /kimi[-/ ]?k3/,
+     /kimi[-/ ]?k2[.-]?6/,
+     /kimi[-/ ]?k2[.-]?5/,
+     /moonshot[-/ ]?v\d+.*vision/,
++    /qwen[-/ ]?4/,
+     /qwen\d*(?:[.-]\d+)?[-/ ]?vl/,
+     /qwen[-/ ]?vl/,
+     /internvl/,
+     /glm[-/ ]?\d+(?:[.-]\d+)?v/,
++    /deepseek[-/ ]?v4/,
+     /gpt[-/ ]?4o/,
+     /gpt[-/ ]?4[.-]?1/,
+-    /gpt[-/ ]?5/,
++    /gpt[-/ ]?[56]/,
+     /\bo[34](?:[-/ ]|$)/,
+     /gemini/,
++    /grok[-/ ]?4/,
+     /claude[-/ ]?3/,
++    /claude[-/ ]?(?:opus|sonnet|haiku|fable)[-/ ]?[45]/,
+     /vision/,
+     /visual/,
+     /multi[-/ ]?modal/,
+@@ -1267,38 +1337,48 @@
  function renderCurrentMapping() {
    const aliases = currentConfig.model_aliases || [];
    $('curMapBody').innerHTML = aliases.length
@@ -663,7 +715,7 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
      </label>`;
    };
    let html = '';
-@@ -1308,18 +1383,59 @@
+@@ -1308,18 +1388,59 @@
    $('modelPickerPanel').style.display = 'block';
    updateMvPreview();
  }
@@ -731,7 +783,7 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
    const hasVision = models.some(isVisionModel);
    const inlinePolicy = hasVision ? 'preserve' : (currentConfig.inline_image_policy || 'auto');
    if (imagePolicyWantsVision(inlinePolicy, $('modelFetchProvider').value) && !hasVision) {
-@@ -1328,9 +1444,9 @@
+@@ -1328,9 +1449,9 @@
    }
    const res = await api('/api/apply-models', { method: 'POST', body: JSON.stringify({ provider: $('modelFetchProvider').value, models, model_menu_strategy: currentConfig.model_menu_strategy || 'claude_compatible', inline_image_policy: inlinePolicy }) });
    if (!res.ok) { toast('应用失败：' + (res.error || ''), 'error'); return; }
@@ -743,7 +795,7 @@ diff -ruN orig/static/dashboard.html work/static/dashboard.html
  }
  
  // ════════════════════════ Quick actions ════════════════════════
-@@ -1338,7 +1454,7 @@
+@@ -1338,7 +1459,7 @@
    const btn = $('testBtn'), box = $('testResult');
    const aliases = currentConfig.model_aliases || [];
    const alias = aliases[0] || null;
