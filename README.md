@@ -71,9 +71,39 @@ curl -fsSL https://raw.githubusercontent.com/kalic4/claude-science-easy-installe
 
 ---
 
-## 5. 如何验证安装与真实推理是否成功
+## 5. 模型选择与科研场景搭配建议（初学者必读）
 
-### 5.1 运行自动健康检查
+Claude Science 与普通聊天软件不同：它在科研工作流中会高频执行 **工具调用（Tool Calling，自动跑 Python/R、读写数据、终端命令）**、**超长上下文阅读（整篇 PDF 文献与实验日志）** 以及 **科研图表读图（Vision 多模态）**。选对模型能显著减少报错并大幅降低 API 开销。
+
+### 5.1 按科研场景选模型
+
+| 使用场景 | 推荐模型举例 | 读图能力 | Bridge 图片策略建议 | 适用原因 |
+| --- | --- | --- | --- | --- |
+| **全能科研主力（最省心）** | Claude Sonnet / Opus 系列、Gemini Pro / Argon 系列、`Pro/moonshotai/Kimi-K2.6`、`gpt-4o` / `gpt-4.1` | 支持 | `preserve`（保留图片） | 同时具备强工具调用、长上下文与看图能力，拖入实验曲线图、报错截图、显微镜图均可直接分析 |
+| **高性价比代码与数据处理** | `deepseek-chat`、Gemini Flash、`gpt-4o-mini` | `deepseek-chat` 不支持看图；Flash / mini 支持 | 纯文本配 `auto`（设视觉兜底）或 `omit` | 价格极低、响应快，适合日常清洗 CSV/TSV、改写 Matplotlib/ggplot2 绘图脚本、段落翻译 |
+| **复杂数学推导与实验设计** | `deepseek-reasoner`、`o3` / `o4-mini`、Claude Opus 系列 | 视具体模型而定 | 纯文本选 `omit`；多模态选 `preserve` | 适合统计检验方案设计、复杂公式推导、生信/物理/机器学习疑难 Bug 排查 |
+| **中文图表 / 公式截图识别** | `Pro/moonshotai/Kimi-K2.6`、`Qwen3-VL` / `qwen-vl-max` | 支持 | `preserve`（保留图片） | 国内直连友好，对中文论文排版、复杂三线表与实验截图识别准确 |
+
+### 5.2 推荐的「三槽位」菜单搭配法
+
+Claude Science 的模型下拉菜单共有 **3 个槽位**（Bridge 会按顺序映射你勾选的前 3 个模型）。建议不要把 3 个槽位都填成同一个模型，而是按分工搭配：
+
+1. **槽位 1（默认主力）**：放你最稳的**多模态旗舰模型**（如 Claude Sonnet/Opus、Gemini 旗舰或硅基流动 `Kimi-K2.6`）——日常对话、看科研配图、跑完整分析流程默认用它，不踩坑。
+2. **槽位 2（深度攻坚）**：放**高阶推理或顶配模型**（如 Claude Opus、`deepseek-reasoner` 等）——遇到复杂建模、算法推导或长文综述结构设计时切过来。
+3. **槽位 3（轻量快刷）**：放**便宜高速模型**（如 `deepseek-chat` 或 Flash 级模型）——批量处理文本格式、写简单小脚本、文献初筛时切过来省额度。
+
+### 5.3 初学者避坑提示
+
+- **纯文本模型防报错（重要）**：如果你用 `deepseek-chat` 等纯文本模型做主力，一旦对话里带了图片就会触发上游 `400` 报错。强烈建议在 Bridge 控制台开启 **`inline_image_policy = auto`** 并配置一个视觉模型作为 **视觉 Fallback**（平时走便宜的 DeepSeek，带图请求自动切到视觉模型处理）；若没有视觉模型，请将图片策略改为 **`omit`**。
+- **优先选用原生 Anthropic 协议模式**：如果你的 API 服务商同时支持 Anthropic 原生接口（`/v1/messages`）和 OpenAI 兼容接口（`/v1/chat/completions`），在 Bridge 中优先将上游模式选为 **`anthropic`**，工具调用兼容性最佳；标准 DeepSeek / 硅基流动 / OpenAI 官方接口则选 **`openai`**。
+- **保持思考链过滤开启**：部分推理模型会在正文里输出 `<think>...</think>` 标签，容易干扰代码提取；保持 Bridge 默认的隐藏 `reasoning_content` 策略即可。
+- **多供应商一键切换**：可以在 Bridge 中分别保存「日常省钱（如 DeepSeek / 硅基流动）」与「攻坚主力」多套配置并同步到 **CC Switch 的 `Claude Science` 面板**，后续在 CC Switch 点一下就能切换，无需反复粘贴 Key。
+
+---
+
+## 6. 如何验证安装与真实推理是否成功
+
+### 6.1 运行自动健康检查
 
 如果你克隆了本仓库，可随时运行只读验证模式：
 
@@ -88,7 +118,7 @@ curl -fsS http://127.0.0.1:9876/health
 curl -fsS http://127.0.0.1:9876/v1/models
 ```
 
-### 5.2 验证真实第三方模型调用（填好 API Key 后）
+### 6.2 验证真实第三方模型调用（填好 API Key 后）
 
 填好 API Key 后，不仅要看本地 `/health` 返回 `ok`，还要确认真实模型推理能跑通：
 
@@ -105,7 +135,7 @@ curl -fsS http://127.0.0.1:9876/v1/models
 
 ---
 
-## 6. 如何卸载
+## 7. 如何卸载
 
 如果不再需要本地桥接服务，运行卸载脚本即可停止后台 LaunchAgent 并清理本项目创建的桥接配置，**默认完整保留你的科研项目文件（`~/.claude-science/workspaces` 与 `artifacts`）以及 CC Switch 数据库**：
 
@@ -123,7 +153,7 @@ curl -fsS http://127.0.0.1:9876/v1/models
 
 ---
 
-## 7. 官方与上游软件下载来源清单
+## 8. 官方与上游软件下载来源清单
 
 本安装器严格限制仅访问以下官方与上游地址（详见 `versions/manifest.json`）：
 
@@ -135,7 +165,7 @@ curl -fsS http://127.0.0.1:9876/v1/models
 
 ---
 
-## 8. 文档与自动化测试
+## 9. 文档与自动化测试
 
 - [故障排查指南](docs/troubleshooting.md)
 - [环境恢复指南](docs/recovery.md)
