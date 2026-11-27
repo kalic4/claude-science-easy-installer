@@ -42,7 +42,10 @@
       "tested_tag": "v0.3.1",
       "asset_name": "Claude.Science.API.Bridge.dmg",
       "download_url": "https://github.com/Jyx0208/claude-science-api-bridge/releases/download/v0.3.1/Claude.Science.API.Bridge.dmg",
-      "sha256": "b175527ee64057de27c72deca231b06e55d4bccd9ef1ca854d89b5984d7b7a52"
+      "sha256": "b175527ee64057de27c72deca231b06e55d4bccd9ef1ca854d89b5984d7b7a52",
+      "multi_slot_patch_path": "patches/api-bridge-v0.3.1-multi-slots.patch",
+      "multi_slot_patch_sha256": "7c984fdcb246144bf2909bcf3690713d58667e02cb13ad76522e87e285acca61",
+      "max_model_slots": 10
     },
     "cc_switch": {
       "name": "CC Switch",

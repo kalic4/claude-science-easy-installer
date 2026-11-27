@@ -1,0 +1,754 @@
+diff -ruN orig/proxy.py work/proxy.py
+--- orig/proxy.py	2026-11-27 21:23:19
++++ work/proxy.py	2026-11-27 21:25:22
+@@ -734,9 +734,16 @@
+ 
+ 
+ CLAUDE_COMPAT_MENU_SLOTS = [
+-    {"id": "claude-opus-4-8", "display_name": "Opus Slot"},
+-    {"id": "claude-sonnet-5", "display_name": "Sonnet Slot"},
+-    {"id": "claude-sonnet-4-6", "display_name": "Sonnet Slot 2"},
++    {"id": "claude-opus-5-9", "display_name": "Opus Slot (Top 1)"},
++    {"id": "claude-sonnet-5", "display_name": "Sonnet Slot (Top 2)"},
++    {"id": "claude-haiku-4-10", "display_name": "Haiku Slot (Top 3)"},
++    {"id": "claude-opus-5-8", "display_name": "Overflow Slot 4"},
++    {"id": "claude-opus-5-7", "display_name": "Overflow Slot 5"},
++    {"id": "claude-opus-5-6", "display_name": "Overflow Slot 6"},
++    {"id": "claude-opus-5-5", "display_name": "Overflow Slot 7"},
++    {"id": "claude-opus-5-4", "display_name": "Overflow Slot 8"},
++    {"id": "claude-opus-5-3", "display_name": "Overflow Slot 9"},
++    {"id": "claude-opus-5-2", "display_name": "Overflow Slot 10"},
+ ]
+ 
+ 
+@@ -772,6 +779,83 @@
+     return "claude_compatible"
+ 
+ 
++SLUG_FILTER_RE = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$")
++SPECIAL_TOKEN_CASING = {
++    "ai": "AI",
++    "claude": "Claude",
++    "deepseek": "DeepSeek",
++    "doubao": "Doubao",
++    "ernie": "ERNIE",
++    "gemini": "Gemini",
++    "glm": "GLM",
++    "gpt": "GPT",
++    "haiku": "Haiku",
++    "hunyuan": "Hunyuan",
++    "kimi": "Kimi",
++    "llama": "Llama",
++    "llm": "LLM",
++    "max": "Max",
++    "mini": "Mini",
++    "minimax": "MiniMax",
++    "mistral": "Mistral",
++    "moonshot": "Moonshot",
++    "openai": "OpenAI",
++    "opus": "Opus",
++    "plus": "Plus",
++    "pro": "Pro",
++    "qwen": "Qwen",
++    "r1": "R1",
++    "sonnet": "Sonnet",
++    "turbo": "Turbo",
++    "v2": "V2",
++    "v3": "V3",
++    "vl": "VL",
++}
++
++
++def _humanize_model_slug(slug: str) -> str:
++    raw = slug.rsplit("/", 1)[-1].strip()
++    parts = [p for p in re.split(r"[-_]+", raw) if p]
++    if not parts:
++        return "Provider Model"
++    merged: list[str] = []
++    idx = 0
++    while idx < len(parts):
++        cur = parts[idx]
++        nxt = parts[idx + 1] if idx + 1 < len(parts) else ""
++        if cur.isdigit() and len(cur) <= 2 and nxt.isdigit() and len(nxt) <= 2:
++            merged.append(f"{cur}.{nxt}")
++            idx += 2
++            continue
++        lower = cur.lower()
++        if lower in SPECIAL_TOKEN_CASING:
++            merged.append(SPECIAL_TOKEN_CASING[lower])
++        elif re.fullmatch(r"[ov]\d+[a-z]*", lower):
++            merged.append(lower.upper() if len(lower) <= 3 else lower[0].upper() + lower[1:])
++        elif re.fullmatch(r"\d+[a-z]+", lower):
++            merged.append(lower)
++        else:
++            merged.append(cur[0].upper() + cur[1:] if cur else cur)
++        idx += 1
++    out = " ".join(merged).strip()
++    if SLUG_FILTER_RE.fullmatch(out):
++        out = out[0].upper() + out[1:]
++    return out or "Provider Model"
++
++
++def format_menu_display_name(label: str, fallback_model: str = "") -> str:
++    """Ensure display_name passes Claude Science's gV/w0o menu filter (no raw lowercase-hyphen slugs or leading emoji)."""
++    text = str(label or "").strip()
++    # Strip leading emoji/pictographs that trigger w0o()
++    text = re.sub(r"^[\U0001F300-\U0001FAFF\u2600-\u27BF]+\s*", "", text).strip()
++    if not text:
++        return display_name_for_model(fallback_model)
++    stripped_claude = re.sub(r"^Claude\s+", "", text, flags=re.IGNORECASE).strip()
++    if SLUG_FILTER_RE.fullmatch(text) or SLUG_FILTER_RE.fullmatch(stripped_claude):
++        return display_name_for_model(text)
++    return text
++
++
+ def display_name_for_model(model: str) -> str:
+     text = str(model or "").strip()
+     if not text:
+@@ -783,9 +867,12 @@
+         return "DeepSeek Reasoner"
+     if "deepseek" in lower and "chat" in lower:
+         return "DeepSeek Chat"
+-    if "/" in text:
+-        return text.rsplit("/", 1)[-1]
+-    return text
++    leaf = text.rsplit("/", 1)[-1].strip()
++    leaf = re.sub(r"^[\U0001F300-\U0001FAFF\u2600-\u27BF]+\s*", "", leaf).strip()
++    stripped_claude = re.sub(r"^Claude\s+", "", leaf, flags=re.IGNORECASE).strip()
++    if SLUG_FILTER_RE.fullmatch(leaf) or SLUG_FILTER_RE.fullmatch(stripped_claude) or ("-" in leaf and leaf == leaf.lower()):
++        return _humanize_model_slug(leaf)
++    return leaf or "Provider Model"
+ 
+ 
+ def _model_text_for_capability(model) -> str:
+@@ -900,7 +987,8 @@
+             owned_by = ""
+         elif isinstance(item, dict):
+             model = str(item.get("model") or item.get("id") or item.get("name") or "").strip()
+-            display_name = str(item.get("display_name") or item.get("label") or item.get("name") or display_name_for_model(model)).strip()
++            raw_label = str(item.get("display_name") or item.get("label") or item.get("name") or "").strip()
++            display_name = format_menu_display_name(raw_label, model) if raw_label and raw_label != model else display_name_for_model(model)
+             owned_by = str(item.get("owned_by") or item.get("ownedBy") or "").strip()
+         else:
+             continue
+@@ -1177,9 +1265,10 @@
+         if backend not in {"", "deepseek", "openai", "custom"}:
+             continue
+         model = str(item.get("model") or alias_id).strip()
+-        display_name = str(
+-            item.get("display_name") or item.get("name") or model or alias_id
++        raw_display = str(
++            item.get("display_name") or item.get("name") or ""
+         ).strip()
++        display_name = format_menu_display_name(raw_display, model or alias_id)
+         normalized.append({
+             "id": alias_id,
+             "backend": backend,
+@@ -3237,6 +3326,17 @@
+     ]
+     seen = set()
+     models = []
++    meta_models = meta.get("bridgeModels") if isinstance(meta.get("bridgeModels"), list) else []
++    for entry in normalize_model_entries(meta_models):
++        m_id = _strip_model_suffix(entry["model"])
++        if not m_id or m_id in seen:
++            continue
++        seen.add(m_id)
++        models.append({
++            "id": m_id,
++            "model": m_id,
++            "display_name": format_menu_display_name(entry.get("display_name") or "", m_id),
++        })
+     for model in raw_models:
+         model = _strip_model_suffix(model)
+         if not model or model in seen:
+diff -ruN orig/scripts/integrate-ccswitch.py work/scripts/integrate-ccswitch.py
+--- orig/scripts/integrate-ccswitch.py	2026-11-27 21:23:19
++++ work/scripts/integrate-ccswitch.py	2026-11-27 21:25:30
+@@ -205,7 +205,7 @@
+         role_models = [m["model"] for m in models]
+         env["ANTHROPIC_DEFAULT_OPUS_MODEL"] = role_models[0]
+         env["ANTHROPIC_DEFAULT_SONNET_MODEL"] = role_models[min(1, len(role_models) - 1)]
+-        env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] = role_models[min(1, len(role_models) - 1)]
++        env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] = role_models[min(2, len(role_models) - 1)]
+         env["ANTHROPIC_DEFAULT_FABLE_MODEL"] = role_models[0]
+         for key in [
+             "ANTHROPIC_DEFAULT_OPUS_MODEL",
+@@ -233,6 +233,7 @@
+                 "apiFormat": "anthropic" if upstream_mode in {"anthropic", "native", "passthrough"} else "openai_chat",
+                 "managedBy": "claude-science-api-bridge",
+                 "bridgeProfileId": str(profile.get("id") or ""),
++                "bridgeModels": models,
+                 "inlineImagePolicy": str(profile.get("inline_image_policy") or cfg.get("inline_image_policy") or "auto"),
+             },
+         }
+diff -ruN orig/scripts/patch-daemon-models.sh work/scripts/patch-daemon-models.sh
+--- orig/scripts/patch-daemon-models.sh	2026-11-27 21:23:19
++++ work/scripts/patch-daemon-models.sh	2026-11-27 21:32:03
+@@ -39,7 +39,7 @@
+         "slot": 1,
+         "original_id": "claude-opus-4-8",
+         "original_name": "Claude Opus 4.8",
+-        "alias_id": "claude-opus-4-8",
++        "alias_id": "claude-opus-5-9",
+         "custom_alias_id": "byok-model-0001",
+         "default_name": "Kimi K2.6 Pro++",
+     },
+@@ -55,13 +55,26 @@
+         "slot": 3,
+         "original_id": "claude-sonnet-4-6",
+         "original_name": "Claude Sonnet 4.6",
+-        "alias_id": "claude-sonnet-4-6",
++        "alias_id": "claude-haiku-4-10",
+         "custom_alias_id": "byok-model-000003",
+         "default_name": "BYOK Model 000003",
+     },
+ ]
+ 
++compat_slot_ids = [
++    "claude-opus-5-9",
++    "claude-sonnet-5",
++    "claude-haiku-4-10",
++    "claude-opus-5-8",
++    "claude-opus-5-7",
++    "claude-opus-5-6",
++    "claude-opus-5-5",
++    "claude-opus-5-4",
++    "claude-opus-5-3",
++    "claude-opus-5-2",
++]
+ 
++
+ def load_json(path, fallback):
+     try:
+         return json.loads(path.read_text())
+@@ -94,9 +107,26 @@
+     lower = model.lower()
+     if "kimi-k2.6" in lower or "kimi-k2" in lower:
+         return "Kimi K2.6 Pro++"
+-    if "/" in model:
+-        return model.rsplit("/", 1)[-1]
+-    return model or "BYOK Model"
++    if "deepseek-reasoner" in lower:
++        return "DeepSeek Reasoner"
++    if "deepseek" in lower and "chat" in lower:
++        return "DeepSeek Chat"
++    leaf = model.rsplit("/", 1)[-1] if "/" in model else model
++    if re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)+", leaf):
++        parts = [p for p in leaf.split("-") if p]
++        merged = []
++        idx = 0
++        while idx < len(parts):
++            cur = parts[idx]
++            nxt = parts[idx + 1] if idx + 1 < len(parts) else ""
++            if cur.isdigit() and len(cur) <= 2 and nxt.isdigit() and len(nxt) <= 2:
++                merged.append(f"{cur}.{nxt}")
++                idx += 2
++                continue
++            merged.append(cur.upper() if cur in {"gpt", "glm", "vl", "ai", "r1", "v3"} else cur.capitalize())
++            idx += 1
++        leaf = " ".join(merged)
++    return leaf or "BYOK Model"
+ 
+ 
+ def normalize_aliases(raw):
+@@ -124,7 +154,11 @@
+         if backend not in {"", "deepseek", "openai", "custom"}:
+             backend = ""
+         model = ascii_clean(item.get("model")) or alias_id
+-        display_name = ascii_clean(item.get("display_name") or item.get("name")) or friendly_name(model)
++        raw_display = str(item.get("display_name") or item.get("name") or "").strip()
++        if not raw_display or raw_display == model or re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)+", raw_display):
++            display_name = friendly_name(model)
++        else:
++            display_name = raw_display
+         out.append({
+             "id": alias_id,
+             "backend": backend,
+@@ -169,9 +203,25 @@
+     "display_name": friendly_name(default_model),
+ }
+ 
++full_config_aliases = []
++target_sources = configured[:len(compat_slot_ids)] if configured else [seed]
++for idx, source in enumerate(target_sources):
++    if menu_strategy == "custom_ids":
++        alias_id = source.get("id") or (f"byok-model-{idx + 1:04d}" if idx < 2 else f"byok-model-{idx + 1:06d}")
++    elif menu_strategy == "real_ids":
++        alias_id = source.get("model") or source.get("id") or f"byok-model-{idx + 1:06d}"
++    else:
++        alias_id = compat_slot_ids[idx]
++    full_config_aliases.append({
++        "id": alias_id,
++        "backend": source.get("backend") or default_backend,
++        "model": source.get("model") or default_model,
++        "display_name": source.get("display_name") or friendly_name(source.get("model") or default_model),
++    })
++
+ patch_aliases = []
+ for idx, slot in enumerate(slots):
+-    source = configured[idx] if idx < len(configured) else seed
++    source = full_config_aliases[idx] if idx < len(full_config_aliases) else full_config_aliases[0]
+     if menu_strategy == "custom_ids":
+         alias_id = source.get("id") or slot["custom_alias_id"]
+     elif menu_strategy == "real_ids":
+@@ -186,7 +236,7 @@
+     })
+ 
+ changed_config = False
+-config_aliases = patch_aliases[:len(configured)] if configured else patch_aliases
++config_aliases = full_config_aliases
+ if config.get("model_aliases") != config_aliases:
+     config["model_aliases"] = config_aliases
+     changed_config = True
+@@ -202,12 +252,13 @@
+     print(f"Updated model aliases in {config_file}")
+ 
+ backup = target.with_name(target.name + ".byok-model-original")
+-data = target.read_bytes()
+ if not backup.exists():
+     shutil.copy2(target, backup)
+     print(f"Backup written: {backup}")
+ else:
+-    print(f"Backup exists: {backup}")
++    print(f"Restoring clean model baseline from backup: {backup}")
++    shutil.copy2(backup, target)
++data = target.read_bytes()
+ 
+ patches = []
+ state_slots = []
+@@ -299,14 +350,18 @@
+     print(f"Patched {patched} model string occurrence(s) in {target}")
+ else:
+     print(f"Already patched: {target}")
+-print("Claude-facing model aliases:")
+-for item in state_slots[:len(config_aliases)]:
++print("Claude-facing model aliases (/v1/models):")
++for item in config_aliases:
+     print(f"  - {item['id']} -> {item['backend']}:{item['model']} ({item['display_name']})")
+ if len(state_slots) > len(config_aliases):
+     print("Daemon-only compatibility slots:")
+     for item in state_slots[len(config_aliases):]:
+         print(f"  - {item['id']} -> {item['backend']}:{item['model']} ({item['display_name']})")
+ PY
++
++if [ "${DISABLE_DAEMON_AUTH_PATCH:-0}" != "1" ] && [ -x "$SCRIPT_DIR/patch-daemon-auth.sh" ]; then
++  PYTHON="$PYTHON_BIN" "$SCRIPT_DIR/patch-daemon-auth.sh" "$TARGET" >/dev/null 2>&1 || true
++fi
+ 
+ if command -v codesign >/dev/null 2>&1; then
+   codesign --force --sign - "$TARGET" >/dev/null
+diff -ruN orig/scripts/start-claude-science.sh work/scripts/start-claude-science.sh
+--- orig/scripts/start-claude-science.sh	2026-11-27 21:23:19
++++ work/scripts/start-claude-science.sh	2026-11-27 21:33:26
+@@ -3,7 +3,11 @@
+ 
+ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+-PYTHON_BIN="${PYTHON:-python3}"
++if [ -z "${PYTHON:-}" ] && [ -x "$PROJECT_DIR/.venv/bin/python" ]; then
++  PYTHON_BIN="$PROJECT_DIR/.venv/bin/python"
++else
++  PYTHON_BIN="${PYTHON:-python3}"
++fi
+ PROXY_PORT="${PROXY_PORT:-9876}"
+ PROXY_URL="${ANTHROPIC_BASE_URL:-http://127.0.0.1:$PROXY_PORT}"
+ OS_NAME="$(uname -s)"
+@@ -54,8 +58,10 @@
+ 
+ launchctl setenv ANTHROPIC_BASE_URL "$PROXY_URL"
+ 
+-pkill -f "claude-science serve" 2>/dev/null || true
++osascript -e 'tell application "Claude Science" to quit' >/dev/null 2>&1 || true
++pkill -f "$HOME/.claude-science/bin/claude-science" 2>/dev/null || true
+ pkill -f "ClaudeScience" 2>/dev/null || true
++find "$HOME/.claude-science" -maxdepth 4 -name "models-last-good.json" -delete 2>/dev/null || true
+ sleep 1
+ open -a "Claude Science"
+ 
+diff -ruN orig/static/dashboard.html work/static/dashboard.html
+--- orig/static/dashboard.html	2026-11-27 21:23:19
++++ work/static/dashboard.html	2026-11-27 21:28:45
+@@ -407,8 +407,8 @@
+     <section class="view" id="view-models">
+       <div class="view-head">
+         <div>
+-          <h2>模型菜单</h2>
+-          <p>调整当前 Provider 在 Claude Science 里显示的模型。API Key 由服务端读取，不会暴露到前端。</p>
++          <h2>模型菜单（最多 10 个槽位）</h2>
++          <p>前 3 个槽位直接平铺在 Claude Science 顶层菜单，第 4～10 个槽位自动归入「更多模型」下拉列表。API Key 由服务端读取，不会暴露到前端。</p>
+         </div>
+       </div>
+ 
+@@ -442,21 +442,21 @@
+           <div id="modelPicker"></div>
+           <div class="section-divider" style="margin:14px 0"></div>
+           <div class="field" style="margin-bottom:14px">
+-            <label>映射预览（勾选的模型将占用这些 Claude Science 槽位）</label>
+-            <div class="table-wrap"><table><thead><tr><th class="mono">Claude-facing ID</th><th>显示名</th><th class="mono">真实后端模型</th></tr></thead><tbody id="mapPreviewBody"></tbody></table></div>
++            <label>映射预览（最多 10 个槽位：前 3 个顶层直显，第 4～10 个收入「更多模型」，可微调顺序与显示名）</label>
++            <div class="table-wrap"><table><thead><tr><th>菜单位置</th><th class="mono">Claude-facing ID</th><th>显示名（可改）</th><th class="mono">真实后端模型</th><th>顺序</th></tr></thead><tbody id="mapPreviewBody"></tbody></table></div>
+           </div>
+           <div class="btn-row">
+             <button class="btn primary" onclick="applyFetchedModels(false)">✓ 应用到菜单</button>
+             <button class="btn primary" onclick="applyFetchedModels(true)">✓ 应用并补丁菜单</button>
+           </div>
+-          <div class="hint" style="margin-top:10px;color:var(--text-faint);font-size:12px">应用后 <code>/v1/models</code> 立即生效；如需 Claude Science 模型菜单同步，请「补丁菜单」并重启 Claude Science。</div>
++          <div class="hint" style="margin-top:10px;color:var(--text-faint);font-size:12px">应用后 <code>/v1/models</code> 立即返回最多 10 个模型槽位；点击「重启 Claude Science」即可立即刷新客户端菜单。</div>
+         </div>
+       </div>
+ 
+       <div class="panel">
+-        <div class="panel-head"><div class="panel-title"><span class="ico">⇄</span> 当前映射</div><span class="panel-sub">Claude Science 显示名 → 真实后端模型</span></div>
++        <div class="panel-head"><div class="panel-title"><span class="ico">⇄</span> 当前映射</div><span class="panel-sub">Claude Science 菜单位置 → 真实后端模型</span></div>
+         <div class="panel-body tight"><div class="table-wrap"><table>
+-          <thead><tr><th>显示名</th><th class="mono">Claude-facing ID</th><th class="mono">真实后端模型</th></tr></thead>
++          <thead><tr><th>菜单位置</th><th>显示名</th><th class="mono">Claude-facing ID</th><th class="mono">真实后端模型</th></tr></thead>
+           <tbody id="curMapBody"></tbody></table></div>
+         </div>
+       </div>
+@@ -642,7 +642,7 @@
+         <div class="hint">默认保留图片；Kimi K2.6、Qwen3-VL、GPT-4o 等视觉模型会直接收到图片。只有确认上游是纯文本模型时再改为忽略。</div>
+       </div>
+       <div class="field">
+-        <label>模型（映射到 Claude Science 的 Opus / Sonnet 槽位）</label>
++        <label>模型槽位（最多勾选 10 个：前 3 个常驻顶层菜单，第 4～10 个收纳在「更多模型」）</label>
+         <div class="btn-row" style="margin-bottom:8px">
+           <button class="btn sm" onclick="modalFetchModels()" id="mFetchBtn">↓ 拉取模型列表</button>
+           <span class="hint" id="mFetchHint" style="align-self:center;color:var(--text-faint)"></span>
+@@ -668,8 +668,34 @@
+   { id: 'advanced', label: '高级设置', ico: '⚙' },
+   { id: 'logs', label: '诊断日志', ico: '≣' },
+ ];
+-const SLOT_IDS = ['claude-opus-4-8', 'claude-sonnet-5', 'claude-sonnet-4-6'];
+-const SLOT_NAMES = ['Opus 槽位', 'Sonnet 槽位', 'Sonnet 备用'];
++const SLOT_IDS = [
++  'claude-opus-5-9',
++  'claude-sonnet-5',
++  'claude-haiku-4-10',
++  'claude-opus-5-8',
++  'claude-opus-5-7',
++  'claude-opus-5-6',
++  'claude-opus-5-5',
++  'claude-opus-5-4',
++  'claude-opus-5-3',
++  'claude-opus-5-2',
++];
++const SLOT_NAMES = [
++  '顶层 1 · 主力',
++  '顶层 2 · 攻坚',
++  '顶层 3 · 轻量',
++  '更多 4',
++  '更多 5',
++  '更多 6',
++  '更多 7',
++  '更多 8',
++  '更多 9',
++  '更多 10',
++];
++function slotBadgeText(idx) {
++  if (idx < 0 || idx >= SLOT_IDS.length) return '';
++  return idx < 3 ? `顶层 ${idx + 1}` : `更多 ${idx + 1}`;
++}
+ let currentConfig = {};
+ let healthInfo = {};
+ let providerPresets = {};
+@@ -682,7 +708,7 @@
+ let updateInstallTimer = null;
+ let lastInstallStatus = '';
+ // modal state
+-let modal = { mode: 'add', profileId: '', models: [], selected: new Set(), maskedKey: '', preset: '' };
++let modal = { mode: 'add', profileId: '', models: [], selected: new Set(), order: [], maskedKey: '', preset: '' };
+ 
+ // ════════════════════════ Helpers ════════════════════════
+ function $(id) { return document.getElementById(id); }
+@@ -979,8 +1005,10 @@
+ 
+   wrap.innerHTML = bannerHtml + '<div class="prov-list">' + list.map(p => {
+     const active = isProfileActive(p);
+-    const models = profileModels(p).slice(0, 3);
+-    const badges = models.map(m => `<span class="tag">${escapeHtml(m.display_name || m.id || m.model)}</span>`).join('') || '<span class="tag">无模型</span>';
++    const allModels = profileModels(p);
++    const models = allModels.slice(0, 6);
++    const moreBadge = allModels.length > 6 ? `<span class="tag">+${allModels.length - 6} 更多</span>` : '';
++    const badges = (models.map(m => `<span class="tag">${escapeHtml(m.display_name || m.id || m.model)}</span>`).join('') + moreBadge) || '<span class="tag">无模型</span>';
+     const proto = p.upstream_mode === 'anthropic' ? 'Anthropic 原生' : 'OpenAI 兼容';
+     const idA = jsArg(p.id);
+     return `<div class="prov ${active ? 'active' : ''}" onclick="switchToProfile(${idA})">
+@@ -1036,7 +1064,8 @@
+   $('mImage').value = currentConfig.inline_image_policy || 'preserve';
+   $('mKeyHint').textContent = '留空则沿用当前后端已配置的 Key；或粘贴新的 Key。';
+   modal.models = (currentConfig.model_aliases || []).map(a => ({ id: a.model, model: a.model, display_name: a.display_name, owned_by: '' }));
+-  modal.selected = new Set(modal.models.map(m => m.id));
++  modal.order = modal.models.map(m => m.id).slice(0, SLOT_IDS.length);
++  modal.selected = new Set(modal.order);
+   renderModalPicker();
+ }
+ 
+@@ -1053,7 +1082,7 @@
+        <span class="pt">自定义</span><span class="ps">手动填写</span></button>`;
+ }
+ function openProviderModal(mode, id) {
+-  modal = { mode, profileId: id || '', models: [], selected: new Set(), maskedKey: '', preset: '' };
++  modal = { mode, profileId: id || '', models: [], selected: new Set(), order: [], maskedKey: '', preset: '' };
+   $('modalTitle').textContent = mode === 'edit' ? '编辑 Provider' : '添加 Provider';
+   $('mDeleteBtn').style.display = mode === 'edit' ? '' : 'none';
+   $('presetField').style.display = mode === 'edit' ? 'none' : '';
+@@ -1072,7 +1101,8 @@
+       modal.maskedKey = p.api_key || '';
+       $('mKey').placeholder = p.api_key ? '已配置，留空保持不变' : 'sk-...';
+       modal.models = profileModels(p).map(m => ({ id: m.id || m.model, model: m.id || m.model, display_name: m.display_name, owned_by: '' }));
+-      modal.selected = new Set(modal.models.map(m => m.id));
++      modal.order = modal.models.map(m => m.id).slice(0, SLOT_IDS.length);
++      modal.selected = new Set(modal.order);
+     }
+   }
+   renderModalPicker();
+@@ -1091,7 +1121,8 @@
+   $('mBase').value = p.base_url || '';
+   $('mImage').value = p.inline_image_policy || 'preserve';
+   modal.models = (p.model_aliases || []).map(a => ({ id: a.model, model: a.model, display_name: a.display_name, owned_by: '' }));
+-  modal.selected = new Set(modal.models.map(m => m.id));
++  modal.order = modal.models.map(m => m.id).slice(0, SLOT_IDS.length);
++  modal.selected = new Set(modal.order);
+   renderModalPicker();
+   $('mFetchHint').textContent = '已带入推荐模型，填好 Key 可再「拉取模型列表」。';
+ }
+@@ -1107,19 +1138,24 @@
+     if (key) payload.api_key = key; else if (modal.profileId) payload.profile_id = modal.profileId;
+     const res = await api('/api/fetch-models', { method: 'POST', body: JSON.stringify(payload) });
+     if (res.ok) {
+-      const preferredOrder = [...modal.selected];
++      const preferredOrder = [...(modal.order || modal.selected)];
+       const preferred = new Set(preferredOrder.map(s => String(s).toLowerCase()));
+       modal.models = rankModels(res.models || [], preferredOrder);
+-      let nextSelected = [
+-        ...preferredOrder.filter(id => modal.models.some(m => String(m.id).toLowerCase() === String(id).toLowerCase())),
+-        ...modal.models.filter(m => preferred.has(String(m.id).toLowerCase())).map(m => m.id),
+-      ];
++      let nextSelected = [];
++      for (const id of preferredOrder) {
++        const hit = modal.models.find(m => String(m.id).toLowerCase() === String(id).toLowerCase());
++        if (hit && !nextSelected.includes(hit.id)) nextSelected.push(hit.id);
++      }
++      for (const m of modal.models) {
++        if (preferred.has(String(m.id).toLowerCase()) && !nextSelected.includes(m.id)) nextSelected.push(m.id);
++      }
+       if (!nextSelected.length || (imagePolicyWantsVision($('mImage').value, backend) && !nextSelected.some(id => isVisionModel(modal.models.find(m => String(m.id).toLowerCase() === String(id).toLowerCase()))))) {
+-        nextSelected = recommendedModelSet(modal.models, $('mImage').value, backend).map(m => m.id);
++        nextSelected = recommendedModelSet(modal.models, $('mImage').value, backend, 3).map(m => m.id);
+       }
+-      modal.selected = new Set(nextSelected);
++      modal.order = nextSelected.slice(0, SLOT_IDS.length);
++      modal.selected = new Set(modal.order);
+       renderModalPicker();
+-      $('mFetchHint').textContent = `获取到 ${modal.models.length} 个模型`;
++      $('mFetchHint').textContent = `获取到 ${modal.models.length} 个模型（已选 ${modal.order.length}/${SLOT_IDS.length} 槽位）`;
+       toast(`已获取 ${modal.models.length} 个模型`, 'success');
+     } else { $('mFetchHint').textContent = res.error || '获取失败'; toast('获取失败：' + (res.error || ''), 'error'); }
+   } finally { btn.disabled = false; btn.textContent = '↓ 拉取模型列表'; }
+@@ -1130,22 +1166,51 @@
+     box.innerHTML = '<div class="empty">选择预设会自动带入推荐模型；或填好 Key 后点「拉取模型列表」。</div>';
+     return;
+   }
+-  const ranked = rankModels(modal.models, [...modal.selected]);
++  modal.order = (modal.order || [...modal.selected]).filter(id => modal.selected.has(id)).slice(0, SLOT_IDS.length);
++  const ranked = rankModels(modal.models, modal.order);
+   box.innerHTML = ranked.map(m => {
+     const checked = modal.selected.has(m.id);
++    const slotIdx = modal.order.indexOf(m.id);
+     const c = classifyModel(m);
++    const slotTag = slotIdx >= 0 ? `<span class="tag ${slotIdx < 3 ? 'solid-green' : 'blue'}">${escapeHtml(slotBadgeText(slotIdx))}</span>` : '';
++    const moveBtns = slotIdx >= 0 ? `<span onclick="event.preventDefault();event.stopPropagation()" style="display:inline-flex;gap:3px"><button type="button" class="btn sm" style="padding:1px 6px" ${slotIdx===0?'disabled':''} onclick="moveModalModel(${jsArg(m.id)}, -1)">↑</button><button type="button" class="btn sm" style="padding:1px 6px" ${slotIdx===modal.order.length-1?'disabled':''} onclick="moveModalModel(${jsArg(m.id)}, 1)">↓</button></span>` : '';
+     return `<label class="mrow ${checked ? 'checked' : ''}">
+       <input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleModalModel(${jsArg(m.id)}, this.checked)">
++      ${slotTag}
+       <span class="mid">${escapeHtml(m.display_name && m.display_name !== m.id ? m.display_name + ' · ' : '')}${escapeHtml(m.id)}</span>
+       <span class="tag ${c.cls}">${c.label}</span>
++      ${moveBtns}
+       <span class="mowner">${escapeHtml(m.owned_by || '')}</span>
+     </label>`;
+   }).join('');
+ }
+-function toggleModalModel(id, on) { if (on) modal.selected.add(id); else modal.selected.delete(id); renderModalPicker(); }
++function toggleModalModel(id, on) {
++  modal.order = (modal.order || [...modal.selected]).filter(x => modal.selected.has(x));
++  if (on) {
++    if (modal.order.length >= SLOT_IDS.length && !modal.selected.has(id)) {
++      toast(`最多可同时启用 ${SLOT_IDS.length} 个模型槽位`, 'info');
++      renderModalPicker();
++      return;
++    }
++    modal.selected.add(id);
++    if (!modal.order.includes(id)) modal.order.push(id);
++  } else {
++    modal.selected.delete(id);
++    modal.order = modal.order.filter(x => x !== id);
++  }
++  $('mFetchHint').textContent = `已选 ${modal.order.length} / ${SLOT_IDS.length} 个槽位`;
++  renderModalPicker();
++}
++function moveModalModel(id, delta) {
++  const idx = (modal.order || []).indexOf(id);
++  const next = idx + delta;
++  if (idx < 0 || next < 0 || next >= modal.order.length) return;
++  [modal.order[idx], modal.order[next]] = [modal.order[next], modal.order[idx]];
++  renderModalPicker();
++}
+ function selectedModalModels() {
+-  // preserve rank order, cap at slot count
+-  return rankModels(modal.models, [...modal.selected]).filter(m => modal.selected.has(m.id));
++  const order = (modal.order || [...modal.selected]).filter(id => modal.selected.has(id)).slice(0, SLOT_IDS.length);
++  return order.map(id => modal.models.find(m => m.id === id)).filter(Boolean);
+ }
+ async function saveProviderModal(activate) {
+   const label = $('mName').value.trim();
+@@ -1267,38 +1332,48 @@
+ function renderCurrentMapping() {
+   const aliases = currentConfig.model_aliases || [];
+   $('curMapBody').innerHTML = aliases.length
+-    ? aliases.map(a => `<tr><td class="cell-clip">${escapeHtml(a.display_name || a.model || a.id)}</td><td class="mono">${escapeHtml(a.id)}</td><td class="mono cell-clip">${escapeHtml(a.model || '')}</td></tr>`).join('')
+-    : '<tr><td colspan="3" class="empty">尚未配置模型映射。</td></tr>';
++    ? aliases.map((a, idx) => `<tr><td><span class="tag ${idx < 3 ? 'solid-green' : 'blue'}">${escapeHtml(slotBadgeText(idx) || ('槽位 ' + (idx + 1)))}</span></td><td class="cell-clip">${escapeHtml(a.display_name || a.model || a.id)}</td><td class="mono">${escapeHtml(a.id)}</td><td class="mono cell-clip">${escapeHtml(a.model || '')}</td></tr>`).join('')
++    : '<tr><td colspan="4" class="empty">尚未配置模型映射。</td></tr>';
+   const sel = $('modelFetchProvider'); if (sel) sel.value = currentConfig.default_backend || 'custom';
+ }
+-let mvModels = [], mvSelected = new Set();
++let mvModels = [], mvSelected = new Set(), mvOrder = [], mvCustomNames = {};
+ async function fetchModelsForCurrent() {
+   const provider = $('modelFetchProvider').value;
+   const btn = $('fetchBtn'); btn.disabled = true; btn.textContent = '获取中…'; $('modelFetchHint').textContent = '';
+   try {
+     const res = await api('/api/fetch-models', { method: 'POST', body: JSON.stringify({ provider, models_url: $('modelsUrlOverride').value }) });
+     if (res.ok) {
+-      const preferredOrder = (currentConfig.model_aliases || []).map(a => a.model).filter(Boolean);
++      const currentAliases = currentConfig.model_aliases || [];
++      const preferredOrder = currentAliases.map(a => a.model).filter(Boolean);
++      mvCustomNames = {};
++      currentAliases.forEach(a => { if (a.model && a.display_name) mvCustomNames[a.model] = a.display_name; });
+       mvModels = rankModels(res.models || [], preferredOrder);
+-      const preferred = new Set(preferredOrder.map(a => String(a).toLowerCase()));
+-      mvSelected = new Set(mvModels.filter(m => preferred.has(String(m.id).toLowerCase())).map(m => m.id));
+-      if (!mvSelected.size || (imagePolicyWantsVision(currentConfig.inline_image_policy || 'auto', provider) && ![...mvSelected].some(id => isVisionModel(mvModels.find(m => String(m.id).toLowerCase() === String(id).toLowerCase()))))) {
+-        mvSelected = new Set(recommendedModelSet(mvModels, currentConfig.inline_image_policy || 'auto', provider).map(m => m.id));
++      let nextOrder = [];
++      for (const mId of preferredOrder) {
++        const hit = mvModels.find(m => String(m.id).toLowerCase() === String(mId).toLowerCase());
++        if (hit && !nextOrder.includes(hit.id)) nextOrder.push(hit.id);
+       }
++      if (!nextOrder.length || (imagePolicyWantsVision(currentConfig.inline_image_policy || 'auto', provider) && !nextOrder.some(id => isVisionModel(mvModels.find(m => String(m.id).toLowerCase() === String(id).toLowerCase()))))) {
++        nextOrder = recommendedModelSet(mvModels, currentConfig.inline_image_policy || 'auto', provider, 3).map(m => m.id);
++      }
++      mvOrder = nextOrder.slice(0, SLOT_IDS.length);
++      mvSelected = new Set(mvOrder);
+       renderMvPicker();
+-      $('modelFetchHint').textContent = `获取到 ${mvModels.length} 个模型`;
++      $('modelFetchHint').textContent = `获取到 ${mvModels.length} 个模型（最多可勾选 ${SLOT_IDS.length} 个槽位）`;
+       toast(`已获取 ${mvModels.length} 个模型`, 'success');
+     } else { $('modelFetchHint').textContent = res.error || '获取失败'; toast('获取失败：' + (res.error || ''), 'error'); }
+   } finally { btn.disabled = false; btn.textContent = '↓ 获取模型列表'; }
+ }
+ function renderMvPicker() {
++  mvOrder = mvOrder.filter(id => mvSelected.has(id)).slice(0, SLOT_IDS.length);
+   const primary = [], other = [];
+   mvModels.forEach(m => (classifyModel(m).group <= 1 ? primary : other).push(m));
+   const row = m => {
+-    const c = classifyModel(m), checked = mvSelected.has(m.id);
++    const c = classifyModel(m), checked = mvSelected.has(m.id), idx = mvOrder.indexOf(m.id);
++    const slotBadge = idx >= 0 ? `<span class="tag ${idx < 3 ? 'solid-green' : 'blue'}">${escapeHtml(slotBadgeText(idx))}</span>` : '';
+     return `<label class="mrow ${checked ? 'checked' : ''}">
+       <input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleMv(${jsArg(m.id)}, this.checked)">
+-      <span class="mid">${escapeHtml(m.id)}</span><span class="tag ${c.cls}">${c.label}</span><span class="mowner">${escapeHtml(m.owned_by || '')}</span>
++      ${slotBadge}<span class="mid">${escapeHtml(m.display_name && m.display_name !== m.id ? m.display_name + ' · ' : '')}${escapeHtml(m.id)}</span><span class="tag ${c.cls}">${c.label}</span><span class="mowner">${escapeHtml(m.owned_by || '')}</span>
+     </label>`;
+   };
+   let html = '';
+@@ -1308,18 +1383,59 @@
+   $('modelPickerPanel').style.display = 'block';
+   updateMvPreview();
+ }
+-function toggleMv(id, on) { if (on) mvSelected.add(id); else mvSelected.delete(id); renderMvPicker(); }
++function toggleMv(id, on) {
++  if (on) {
++    if (mvOrder.length >= SLOT_IDS.length && !mvSelected.has(id)) {
++      toast(`最多可同时勾选 ${SLOT_IDS.length} 个模型槽位`, 'info');
++      renderMvPicker();
++      return;
++    }
++    mvSelected.add(id);
++    if (!mvOrder.includes(id)) mvOrder.push(id);
++  } else {
++    mvSelected.delete(id);
++    mvOrder = mvOrder.filter(x => x !== id);
++  }
++  renderMvPicker();
++}
++function moveMv(id, delta) {
++  const idx = mvOrder.indexOf(id);
++  const next = idx + delta;
++  if (idx < 0 || next < 0 || next >= mvOrder.length) return;
++  [mvOrder[idx], mvOrder[next]] = [mvOrder[next], mvOrder[idx]];
++  renderMvPicker();
++}
++function setMvDisplayName(id, val) {
++  mvCustomNames[id] = val;
++}
++function orderedMvSelection() {
++  return mvOrder.map(id => mvModels.find(m => m.id === id)).filter(Boolean).slice(0, SLOT_IDS.length);
++}
+ function updateMvPreview() {
+-  const sel = mvModels.filter(m => mvSelected.has(m.id)).slice(0, SLOT_IDS.length);
++  const sel = orderedMvSelection();
+   $('mapPreviewBody').innerHTML = sel.length
+-    ? sel.map((m, i) => `<tr><td class="mono">${escapeHtml(SLOT_IDS[i])}</td><td class="cell-clip">${escapeHtml(m.display_name || m.id)}</td><td class="mono cell-clip">${escapeHtml(m.id)}</td></tr>`).join('')
+-    : '<tr><td colspan="3" class="empty">勾选模型后显示映射</td></tr>';
+-  const total = mvModels.filter(m => mvSelected.has(m.id)).length;
+-  $('pickerSummary').textContent = `已选 ${total} 个` + (total > SLOT_IDS.length ? `（仅前 ${SLOT_IDS.length} 个生效）` : '');
++    ? sel.map((m, i) => {
++        const curName = mvCustomNames[m.id] !== undefined ? mvCustomNames[m.id] : (m.display_name || m.id);
++        return `<tr>
++          <td><span class="tag ${i < 3 ? 'solid-green' : 'blue'}">${escapeHtml(slotBadgeText(i))}</span></td>
++          <td class="mono">${escapeHtml(SLOT_IDS[i])}</td>
++          <td><input type="text" value="${escapeHtml(curName)}" oninput="setMvDisplayName(${jsArg(m.id)}, this.value)" style="width:100%;min-width:140px;padding:4px 8px;font-size:12.5px"></td>
++          <td class="mono cell-clip">${escapeHtml(m.id)}</td>
++          <td style="white-space:nowrap"><button type="button" class="btn sm" style="padding:2px 7px" ${i===0?'disabled':''} onclick="moveMv(${jsArg(m.id)}, -1)">↑</button> <button type="button" class="btn sm" style="padding:2px 7px" ${i===sel.length-1?'disabled':''} onclick="moveMv(${jsArg(m.id)}, 1)">↓</button></td>
++        </tr>`;
++      }).join('')
++    : '<tr><td colspan="5" class="empty">勾选模型后显示映射（最多 10 个）</td></tr>';
++  $('pickerSummary').textContent = `已选 ${sel.length} / ${SLOT_IDS.length} 个槽位（前 3 顶层直显，后 7 收入更多模型）`;
+ }
+ async function applyFetchedModels(patch) {
+-  const models = mvModels.filter(m => mvSelected.has(m.id));
+-  if (!models.length) { toast('请至少选择一个模型', 'error'); return; }
++  const sel = orderedMvSelection();
++  if (!sel.length) { toast('请至少选择一个模型', 'error'); return; }
++  const models = sel.map(m => ({
++    id: m.id,
++    model: m.id,
++    display_name: (mvCustomNames[m.id] || m.display_name || m.id).trim(),
++    owned_by: m.owned_by || '',
++  }));
+   const hasVision = models.some(isVisionModel);
+   const inlinePolicy = hasVision ? 'preserve' : (currentConfig.inline_image_policy || 'auto');
+   if (imagePolicyWantsVision(inlinePolicy, $('modelFetchProvider').value) && !hasVision) {
+@@ -1328,9 +1444,9 @@
+   }
+   const res = await api('/api/apply-models', { method: 'POST', body: JSON.stringify({ provider: $('modelFetchProvider').value, models, model_menu_strategy: currentConfig.model_menu_strategy || 'claude_compatible', inline_image_policy: inlinePolicy }) });
+   if (!res.ok) { toast('应用失败：' + (res.error || ''), 'error'); return; }
+-  toast('模型已应用到菜单', 'success');
++  toast(`已应用 ${models.length} 个模型槽位`, 'success');
+   await loadConfig(); loadMenuModels();
+-  if (patch) await patchMenu(); else toast('如需 Claude Science 菜单同步，请「补丁菜单」并重启', 'info');
++  if (patch) await patchMenu(); else toast('点击「重启 Claude Science」即可在菜单看到全部新槽位', 'info');
+ }
+ 
+ // ════════════════════════ Quick actions ════════════════════════
+@@ -1338,7 +1454,7 @@
+   const btn = $('testBtn'), box = $('testResult');
+   const aliases = currentConfig.model_aliases || [];
+   const alias = aliases[0] || null;
+-  const model = (alias && alias.id) || 'claude-opus-4-8';
++  const model = (alias && alias.id) || SLOT_IDS[0];
+   const realModel = (alias && alias.model) || model;
+   const backend = currentConfig.default_backend || '';
+   btn.disabled = true; btn.textContent = '测试中…';

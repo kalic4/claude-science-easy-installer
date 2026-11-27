@@ -16,6 +16,8 @@ BRIDGE_VERSION="0.3.1"
 BRIDGE_DMG_URL="https://github.com/Jyx0208/claude-science-api-bridge/releases/download/${BRIDGE_TAG}/Claude.Science.API.Bridge.dmg"
 BRIDGE_RELEASE_API_URL="https://api.github.com/repos/Jyx0208/claude-science-api-bridge/releases/tags/${BRIDGE_TAG}"
 BRIDGE_EXPECTED_SHA256="b175527ee64057de27c72deca231b06e55d4bccd9ef1ca854d89b5984d7b7a52"
+BRIDGE_MULTI_SLOT_PATCH_REL_PATH="patches/api-bridge-v0.3.1-multi-slots.patch"
+BRIDGE_MULTI_SLOT_PATCH_SHA256="7c984fdcb246144bf2909bcf3690713d58667e02cb13ad76522e87e285acca61"
 BRIDGE_PORT=9876
 BRIDGE_LABEL="com.byok.claude-science-proxy"
 
@@ -445,10 +447,26 @@ install_claude_science() {
   log_ok "Claude Science v${ver} 安装并完成 Anthropic 签名校验: ${CLAUDE_SCIENCE_APP}"
 }
 
+obtain_bridge_patch() {
+  local work_dir="$1"
+  local patch_dest="${work_dir}/api-bridge-multi-slots.patch"
+  if [[ -n "$LOCAL_REPO_DIR" && -f "${LOCAL_REPO_DIR}/${BRIDGE_MULTI_SLOT_PATCH_REL_PATH}" ]]; then
+    cp "${LOCAL_REPO_DIR}/${BRIDGE_MULTI_SLOT_PATCH_REL_PATH}" "$patch_dest"
+  else
+    download_checked "${INSTALLER_RAW_BASE}/${BRIDGE_MULTI_SLOT_PATCH_REL_PATH}" "$patch_dest" "$BRIDGE_MULTI_SLOT_PATCH_SHA256"
+    printf '%s\n' "$patch_dest"
+    return 0
+  fi
+  verify_file_sha256 "$patch_dest" "$BRIDGE_MULTI_SLOT_PATCH_SHA256" >&2
+  printf '%s\n' "$patch_dest"
+}
+
 install_api_bridge() {
   local work_dir="$1"
   local sha
   sha="$(fetch_github_asset_digest "$BRIDGE_RELEASE_API_URL" "Claude.Science.API.Bridge.dmg" "$BRIDGE_EXPECTED_SHA256")"
+  local bridge_patch
+  bridge_patch="$(obtain_bridge_patch "$work_dir")"
 
   local dmg="${work_dir}/Claude.Science.API.Bridge.dmg"
   download_checked "$BRIDGE_DMG_URL" "$dmg" "$sha"
@@ -465,6 +483,11 @@ install_api_bridge() {
   hdiutil detach "$mnt" -quiet >/dev/null 2>&1 || true
   trap - RETURN
 
+  # 套用版本化 10 槽位菜单与名称过滤兼容补丁并重签 App 包
+  patch -d "${BRIDGE_APP}/Contents/Resources/proxy" -p1 --forward < "$bridge_patch" >/dev/null
+  codesign --force --deep --sign - "$BRIDGE_APP"
+  verify_app_codesign "$BRIDGE_APP"
+
   mkdir -p "$BRIDGE_RUNTIME_DIR" "${CLAUDE_SCIENCE_HOME}/logs"
   # 同步运行文件，绝不覆盖用户已有的 config.json 或证书
   /usr/bin/rsync -a \
@@ -474,6 +497,7 @@ install_api_bridge() {
     --exclude .git \
     --exclude .venv \
     --exclude __pycache__ \
+    --exclude .daemon-model-patch.json \
     "${BRIDGE_APP}/Contents/Resources/proxy/" "$BRIDGE_RUNTIME_DIR/"
 
   if [[ ! -f "${BRIDGE_RUNTIME_DIR}/config.json" ]]; then
@@ -481,7 +505,7 @@ install_api_bridge() {
     chmod 600 "${BRIDGE_RUNTIME_DIR}/config.json"
   fi
 
-  log_ok "API Bridge v${BRIDGE_VERSION} 已安装至 ${BRIDGE_APP}（现有配置已安全保留）"
+  log_ok "API Bridge v${BRIDGE_VERSION}（含 10 槽位菜单扩展）已安装至 ${BRIDGE_APP}（现有配置已安全保留）"
 }
 
 find_node_bin_dir() {

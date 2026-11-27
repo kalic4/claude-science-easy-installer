@@ -45,18 +45,25 @@ else
 fi
 
 echo "== 2. 版本清单 JSON 与补丁 SHA-256 一致性校验 =="
-python3 - "${REPO_DIR}/versions/manifest.json" "${REPO_DIR}/patches/cc-switch-v4.0.43-claude-science.patch" <<'PY'
+python3 - \
+  "${REPO_DIR}/versions/manifest.json" \
+  "${REPO_DIR}/patches/cc-switch-v4.0.43-claude-science.patch" \
+  "${REPO_DIR}/patches/api-bridge-v0.3.1-multi-slots.patch" <<'PY'
 import hashlib, json, sys
 from pathlib import Path
 
 manifest = json.loads(Path(sys.argv[1]).read_text())
-patch_bytes = Path(sys.argv[2]).read_bytes()
-actual_sha = hashlib.sha256(patch_bytes).hexdigest()
-expected_sha = manifest["components"]["cc_switch"]["compat_patch_sha256"]
-assert actual_sha == expected_sha, f"Patch SHA mismatch: {actual_sha} != {expected_sha}"
+cc_patch_sha = hashlib.sha256(Path(sys.argv[2]).read_bytes()).hexdigest()
+expected_cc_sha = manifest["components"]["cc_switch"]["compat_patch_sha256"]
+assert cc_patch_sha == expected_cc_sha, f"CC Switch patch SHA mismatch: {cc_patch_sha} != {expected_cc_sha}"
+
+bridge_patch_sha = hashlib.sha256(Path(sys.argv[3]).read_bytes()).hexdigest()
+expected_bridge_sha = manifest["components"]["api_bridge"]["multi_slot_patch_sha256"]
+assert bridge_patch_sha == expected_bridge_sha, f"API Bridge patch SHA mismatch: {bridge_patch_sha} != {expected_bridge_sha}"
+assert manifest["components"]["api_bridge"]["max_model_slots"] == 10
 assert manifest["components"]["cc_switch"]["db_schema_version"] == 28
 PY
-pass "versions/manifest.json 格式合法且兼容补丁 SHA-256 一致"
+pass "versions/manifest.json 格式合法且两项版本化补丁 SHA-256 均一致"
 
 echo "== 3. 操作系统、macOS 版本、CPU 架构与 Rosetta 检测测试 =="
 if INSTALLER_OS_OVERRIDE="Linux" "${REPO_DIR}/install.sh" --dry-run >/dev/null 2>&1; then
