@@ -44,7 +44,12 @@ curl -fsSL https://raw.githubusercontent.com/kalic4/claude-science-easy-installe
 curl -fsSL https://raw.githubusercontent.com/kalic4/claude-science-easy-installer/main/install-macos.sh | bash -s -- --dry-run
 ```
 
-> **提示**：若本机此前未安装过兼容版 `CC Switch.app`，脚本会从官方 `v4.0.43` tag 源码套用本仓库维护的小型兼容补丁在本地编译（首次编译约需 4～7 分钟，请耐心等待终端提示完成）。
+> **提示**：
+> - 脚本会**优先安装并启动核心的 Claude Science + API Bridge（`http://127.0.0.1:9876/dashboard`）**；若本机安装了编译环境，随后会自动构建可选的兼容版 `CC Switch.app`（首次编译约需 4～7 分钟；若本机未装 Homebrew/Rust 则自动跳过，不影响正常使用）。
+> - 如果打不开 `http://127.0.0.1:9876/dashboard`（提示 `127.0.0.1 拒绝了连接请求`），直接在终端运行一键修复命令即可拉起服务：
+>   ```bash
+>   curl -fsSL https://raw.githubusercontent.com/kalic4/claude-science-easy-installer/main/install-macos.sh | bash -s -- --repair-bridge
+>   ```
 
 ### 需要彻底清理旧环境并从零重装？
 

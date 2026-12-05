@@ -17,7 +17,7 @@ BRIDGE_DMG_URL="https://github.com/Jyx0208/claude-science-api-bridge/releases/do
 BRIDGE_RELEASE_API_URL="https://api.github.com/repos/Jyx0208/claude-science-api-bridge/releases/tags/${BRIDGE_TAG}"
 BRIDGE_EXPECTED_SHA256="b175527ee64057de27c72deca231b06e55d4bccd9ef1ca854d89b5984d7b7a52"
 BRIDGE_MULTI_SLOT_PATCH_REL_PATH="patches/api-bridge-v0.3.1-multi-slots.patch"
-BRIDGE_MULTI_SLOT_PATCH_SHA256="d60286b2819d25613c5e62e12b576e0a83414b6b12e837639517d128f82e62e7"
+BRIDGE_MULTI_SLOT_PATCH_SHA256="e8bad208ae0c419ee3b49c628a423521c54f1bca8fc2ea773bf21099730b3117"
 BRIDGE_PORT=9876
 BRIDGE_LABEL="com.byok.claude-science-proxy"
 
@@ -42,6 +42,7 @@ INSTALLER_RAW_BASE="${INSTALLER_RAW_BASE:-https://raw.githubusercontent.com/${IN
 DRY_RUN=0
 FRESH_MODE=0
 VERIFY_ONLY=0
+REPAIR_BRIDGE=0
 SKIP_CCSWITCH_BUILD=0
 ISOLATED_ROOT="${INSTALLER_ISOLATED_ROOT:-}"
 
@@ -52,10 +53,11 @@ Claude Science 一键安装器 (macOS Apple Silicon)
 用法:
   ./install-macos.sh [选项]
   curl -fsSL https://raw.githubusercontent.com/<owner>/claude-science-easy-installer/main/install-macos.sh | bash
-  curl -fsSL https://raw.githubusercontent.com/<owner>/claude-science-easy-installer/main/install-macos.sh | bash -s -- --dry-run
+  curl -fsSL https://raw.githubusercontent.com/<owner>/claude-science-easy-installer/main/install-macos.sh | bash -s -- --repair-bridge
 
 选项:
   --dry-run             只读预检模式：检查系统/架构、现有安装、数据库 schema 与下载计划，不修改任何文件
+  --repair-bridge       快速修复并拉起本地 API Bridge (127.0.0.1:9876)，专治打不开 /dashboard 或拒绝连接
   --fresh               完整清理重装模式：先列出涉及路径与大小，经二次确认后清理旧配置并全新安装
   --verify-only         仅对当前本机已安装的组件做健康检查、签名核验、schema 与关联状态检查
   --skip-ccswitch-build 若本机已安装兼容版 CC Switch，跳过源码补丁重编译；若未安装则安全提示
@@ -87,6 +89,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --verify-only)
       VERIFY_ONLY=1
+      shift
+      ;;
+    --repair-bridge)
+      REPAIR_BRIDGE=1
       shift
       ;;
     --skip-ccswitch-build)
@@ -388,13 +394,55 @@ download_checked() {
   fi
 }
 
+find_working_python3() {
+  local candidate resolved
+  for candidate in \
+    /opt/homebrew/bin/python3 \
+    /usr/local/bin/python3 \
+    /opt/miniconda3/bin/python3 \
+    "$HOME/miniconda3/bin/python3" \
+    "$HOME/anaconda3/bin/python3" \
+    /Library/Frameworks/Python.framework/Versions/Current/bin/python3 \
+    /usr/bin/python3 \
+    python3; do
+    command -v "$candidate" >/dev/null 2>&1 || continue
+    resolved="$(command -v "$candidate")"
+    if [[ "$resolved" == "/usr/bin/python3" ]] && ! xcode-select -p >/dev/null 2>&1; then
+      continue
+    fi
+    if "$resolved" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)' >/dev/null 2>&1; then
+      printf '%s\n' "$resolved"
+      return 0
+    fi
+  done
+  return 1
+}
+
+ensure_python3_ready() {
+  local py_bin=""
+  if py_bin="$(find_working_python3)"; then
+    export PYTHON="$py_bin"
+    log_ok "检测到可用 Python 环境: ${py_bin}"
+    return 0
+  fi
+  log_error "未检测到可用的 Python 3.9+ 运行环境（macOS 首次使用需先安装 Apple 命令行开发者工具）。"
+  log_error "请先在终端运行以下命令并在弹窗中点击「安装」，安装完成后再重新执行本脚本："
+  log_error "  xcode-select --install"
+  exit 1
+}
+
 fetch_github_asset_digest() {
   local api_url="$1"
   local asset_name="$2"
   local fallback_sha="$3"
   assert_allowed_url "$api_url"
+  local py_bin=""
+  if ! py_bin="$(find_working_python3)"; then
+    printf '%s\n' "$fallback_sha"
+    return 0
+  fi
   local live_sha=""
-  live_sha="$(curl -fsSL "$api_url" 2>/dev/null | python3 -c '
+  live_sha="$(curl -fsSL "$api_url" 2>/dev/null | "$py_bin" -c '
 import json, sys
 asset_name = sys.argv[1]
 data = json.load(sys.stdin)
@@ -535,11 +583,11 @@ ensure_build_toolchains() {
   if ! node_dir="$(find_node_bin_dir)"; then
     if command -v brew >/dev/null 2>&1; then
       log_info "未检测到 Node.js，正通过 Homebrew 安装 node..."
-      brew install node
+      brew install node || return 1
       node_dir="$(dirname "$(command -v node)")"
     else
-      log_error "构建兼容版 CC Switch 需要 Node.js (v20+) 与 pnpm，请先安装 Homebrew 或 Node.js 后重试。"
-      exit 1
+      log_warn "未检测到 Homebrew / Node.js，跳过可选的 CC Switch 本地源码构建（不影响 Claude Science 与 API Bridge 正常使用）。"
+      return 1
     fi
   fi
   export PATH="${helper_bin}:${node_dir}:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
@@ -552,20 +600,21 @@ COREPACK_ENABLE_DOWNLOAD_PROMPT=0 exec "${node_dir}/corepack" pnpm "\$@"
 WRAP
       chmod +x "${helper_bin}/pnpm"
     else
-      log_error "未找到 pnpm 或 corepack，请先运行 npm install -g pnpm。"
-      exit 1
+      log_warn "未找到 pnpm 或 corepack，跳过可选的 CC Switch 本地源码构建。"
+      return 1
     fi
   fi
 
   if ! command -v cargo >/dev/null 2>&1; then
     if command -v brew >/dev/null 2>&1; then
       log_info "未检测到 Rust/cargo，正通过 Homebrew 安装 rust..."
-      brew install rust
+      brew install rust || return 1
     else
-      log_error "构建兼容版 CC Switch 需要 Rust 工具链 (cargo/rustc)，请先安装 https://rustup.rs 后重试。"
-      exit 1
+      log_warn "未检测到 Rust 工具链 (cargo)，跳过可选的 CC Switch 本地源码构建（Claude Science + API Bridge 已就绪可直接通过网页控制台使用）。"
+      return 1
     fi
   fi
+  return 0
 }
 
 obtain_compat_patch() {
@@ -627,8 +676,12 @@ install_ccswitch() {
     return 0
   fi
 
-  log_info "官方 CC Switch ${CCSWITCH_TAG} 尚未内置 Claude Science 面板；将从官方对应 tag (${CCSWITCH_TAG}) 源码套用最小版本化补丁在本地构建。"
-  ensure_build_toolchains "${work_dir}/helper-bin"
+  log_info "官方 CC Switch ${CCSWITCH_TAG} 尚未内置 Claude Science 面板；尝试从官方对应 tag (${CCSWITCH_TAG}) 源码套用最小版本化补丁在本地构建。"
+  if ! ensure_build_toolchains "${work_dir}/helper-bin"; then
+    log_warn "本机暂未安装完整编译工具链（Homebrew / Node.js / Rust），已跳过可选组件 CC Switch 构建。"
+    log_info "核心服务 Claude Science + API Bridge (http://127.0.0.1:${BRIDGE_PORT}/dashboard) 不依赖 CC Switch，可直接正常使用！"
+    return 0
+  fi
 
   local patch_file
   patch_file="$(obtain_compat_patch "$work_dir")"
@@ -640,14 +693,17 @@ install_ccswitch() {
   tar -xzf "$src_tar" -C "$build_root"
   local src_dir="${build_root}/cc-switch-${CCSWITCH_VERSION}"
 
-  (
+  if ! (
     cd "$src_dir"
     git apply --check "$patch_file"
     git apply "$patch_file"
     COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm install --frozen-lockfile
     ./node_modules/.bin/tsc --noEmit
     pnpm tauri build --bundles app -c '{"bundle":{"createUpdaterArtifacts":false}}'
-  )
+  ); then
+    log_warn "CC Switch 本地源码编译未成功，已跳过（不影响已启动的 Claude Science 与 API Bridge 控制台）。"
+    return 0
+  fi
 
   local built_app="${src_dir}/src-tauri/target/release/bundle/macos/CC Switch.app"
   if [[ ! -d "$built_app" ]]; then
@@ -663,7 +719,58 @@ install_ccswitch() {
   log_ok "兼容版 CC Switch v${CCSWITCH_VERSION} (SCHEMA_VERSION=${CCSWITCH_TARGET_SCHEMA}) 构建并安装完成: ${CCSWITCH_APP}"
 }
 
-link_and_start_services() {
+start_core_bridge_service() {
+  if (( ISOLATED_MODE == 1 )); then
+    return 0
+  fi
+
+  if [[ -d "$CLAUDE_SCIENCE_APP" && ! -f "${CLAUDE_SCIENCE_HOME}/encryption.key" ]]; then
+    log_info "首次初始化 Claude Science 运行目录..."
+    open -g -a "$CLAUDE_SCIENCE_APP" || true
+    local waited=0
+    while [[ ! -f "${CLAUDE_SCIENCE_HOME}/encryption.key" && $waited -lt 15 ]]; do
+      sleep 1
+      waited=$((waited + 1))
+    done
+  fi
+
+  # 在对用户目录 daemon 复制件打补丁前先优雅退出，避免 arm64 内核签名页缓存冲突 (SIGKILL)
+  osascript -e 'tell application "Claude Science" to quit' >/dev/null 2>&1 || true
+  pkill -f "${CLAUDE_SCIENCE_HOME}/bin/claude-science" >/dev/null 2>&1 || true
+  sleep 1
+
+  log_info "配置并启动 API Bridge 本地服务 (127.0.0.1:${BRIDGE_PORT})..."
+  local install_rc=0
+  (
+    cd "$BRIDGE_RUNTIME_DIR"
+    ./scripts/install-safe.sh
+  ) || install_rc=$?
+  if (( install_rc != 0 )); then
+    log_warn "install-safe.sh 返回非零状态码 (${install_rc})，将继续执行本地健康探测与日志诊断..."
+  fi
+
+  # 轮询等待冷启动健康检查（强制绕过任何终端代理环境变量）
+  local health_ok=0
+  for _ in $(seq 1 15); do
+    if curl --noproxy '*' -fsS "http://127.0.0.1:${BRIDGE_PORT}/health" >/dev/null 2>&1; then
+      health_ok=1
+      break
+    fi
+    sleep 1
+  done
+  if (( health_ok == 0 )); then
+    log_error "API Bridge 未能在 15 秒内通过 http://127.0.0.1:${BRIDGE_PORT}/health 响应！"
+    if [[ -f "${CLAUDE_SCIENCE_HOME}/logs/proxy-error.log" ]]; then
+      log_error "最近错误日志 (${CLAUDE_SCIENCE_HOME}/logs/proxy-error.log):"
+      tail -n 25 "${CLAUDE_SCIENCE_HOME}/logs/proxy-error.log" >&2 || true
+    fi
+    exit 1
+  fi
+  log_ok "API Bridge 健康检查通过: http://127.0.0.1:${BRIDGE_PORT}/health"
+  open "http://127.0.0.1:${BRIDGE_PORT}/dashboard" >/dev/null 2>&1 || true
+}
+
+link_ccswitch_and_open_apps() {
   if (( ISOLATED_MODE == 1 )); then
     log_info "[隔离演练模式] 跳过全局 LaunchAgent 注册与真实桌面 App 唤起，初始化隔离 SQLite 数据库以验证关联..."
     mkdir -p "$CCSWITCH_HOME"
@@ -680,61 +787,31 @@ link_and_start_services() {
         id INTEGER PRIMARY KEY AUTOINCREMENT, provider_id TEXT NOT NULL, app_type TEXT NOT NULL,
         url TEXT NOT NULL, added_at INTEGER
       );"
-    HOME="$TARGET_HOME" python3 "${BRIDGE_RUNTIME_DIR}/scripts/integrate-ccswitch.py" --activate --no-backup
+    HOME="$TARGET_HOME" "${PYTHON:-python3}" "${BRIDGE_RUNTIME_DIR}/scripts/integrate-ccswitch.py" --activate --no-backup
     log_ok "[隔离演练模式] CC Switch (app_type=claude-science) 关联验证通过: ${CCSWITCH_DB}"
     return 0
   fi
 
-  log_info "首次初始化 Claude Science 运行目录..."
-  open -g -a "$CLAUDE_SCIENCE_APP" || true
-  local waited=0
-  while [[ ! -f "${CLAUDE_SCIENCE_HOME}/encryption.key" && $waited -lt 15 ]]; do
-    sleep 1
-    waited=$((waited + 1))
-  done
-
-  # 在对用户目录 daemon 复制件打补丁前先优雅退出，避免 arm64 内核签名页缓存冲突 (SIGKILL)
-  osascript -e 'tell application "Claude Science" to quit' >/dev/null 2>&1 || true
-  pkill -f "${CLAUDE_SCIENCE_HOME}/bin/claude-science" >/dev/null 2>&1 || true
-  sleep 1
-
-  log_info "配置并启动 API Bridge 本地服务 (127.0.0.1:${BRIDGE_PORT})..."
-  (
-    cd "$BRIDGE_RUNTIME_DIR"
-    ./scripts/install-safe.sh || true
-  )
-
-  # 轮询等待冷启动健康检查
-  local health_ok=0
-  for _ in $(seq 1 15); do
-    if curl -fsS "http://127.0.0.1:${BRIDGE_PORT}/health" >/dev/null 2>&1; then
-      health_ok=1
-      break
+  if [[ -d "$CCSWITCH_APP" ]] && app_has_claude_science_panel "$CCSWITCH_APP"; then
+    if [[ ! -f "$CCSWITCH_DB" ]]; then
+      open -g -a "$CCSWITCH_APP" || true
+      for _ in $(seq 1 15); do
+        [[ -f "$CCSWITCH_DB" ]] && break
+        sleep 1
+      done
     fi
-    sleep 1
-  done
-  if (( health_ok == 0 )); then
-    log_error "API Bridge 未能在 15 秒内通过 http://127.0.0.1:${BRIDGE_PORT}/health 响应，请查看 ~/.claude-science/logs/proxy-error.log"
-    exit 1
-  fi
-  log_ok "API Bridge 健康检查通过: http://127.0.0.1:${BRIDGE_PORT}/health"
-
-  # 启动 CC Switch 初始化 v28 数据库后再同步 claude-science 独立面板
-  if [[ ! -f "$CCSWITCH_DB" ]]; then
-    open -g -a "$CCSWITCH_APP" || true
-    for _ in $(seq 1 15); do
-      [[ -f "$CCSWITCH_DB" ]] && break
+    if [[ -f "$CCSWITCH_DB" ]]; then
+      check_ccswitch_schema_safety
+      osascript -e 'tell application "CC Switch" to quit' >/dev/null 2>&1 || true
       sleep 1
-    done
+      "${PYTHON:-python3}" "${BRIDGE_RUNTIME_DIR}/scripts/integrate-ccswitch.py" --activate || true
+      open -g -a "$CCSWITCH_APP" || true
+    fi
   fi
-  check_ccswitch_schema_safety
 
-  osascript -e 'tell application "CC Switch" to quit' >/dev/null 2>&1 || true
-  sleep 1
-  python3 "${BRIDGE_RUNTIME_DIR}/scripts/integrate-ccswitch.py" --activate
-  open -g -a "$CCSWITCH_APP" || true
-  open -g -a "$CLAUDE_SCIENCE_APP" || true
-  open "http://127.0.0.1:${BRIDGE_PORT}/dashboard" >/dev/null 2>&1 || true
+  if [[ -d "$CLAUDE_SCIENCE_APP" ]]; then
+    open -g -a "$CLAUDE_SCIENCE_APP" || true
+  fi
 }
 
 verify_installation() {
@@ -768,13 +845,14 @@ verify_installation() {
 
   if (( ISOLATED_MODE == 0 )); then
     local health_json
-    health_json="$(curl -fsS "http://127.0.0.1:${BRIDGE_PORT}/health")"
+    health_json="$(curl --noproxy '*' -fsS "http://127.0.0.1:${BRIDGE_PORT}/health")"
     log_ok "Bridge /health 响应正常"
-    curl -fsS "http://127.0.0.1:${BRIDGE_PORT}/v1/models" >/dev/null
+    curl --noproxy '*' -fsS "http://127.0.0.1:${BRIDGE_PORT}/v1/models" >/dev/null
     log_ok "Bridge /v1/models 模型列表响应正常"
 
+    local py_bin="${PYTHON:-python3}"
     local has_key
-    has_key="$(printf '%s' "$health_json" | python3 -c '
+    has_key="$(printf '%s' "$health_json" | "$py_bin" -c '
 import json, sys
 d = json.load(sys.stdin)
 print("yes" if any(d.get(k) for k in ("deepseek_configured", "openai_configured", "custom_configured")) else "no")
@@ -822,10 +900,22 @@ main() {
   tmp_work="$(mktemp -d "${TMPDIR:-/tmp}/cs-easy-installer.XXXXXX")"
   trap 'rm -rf "'"$tmp_work"'"' EXIT
 
+  ensure_python3_ready
+
+  if (( REPAIR_BRIDGE == 1 )); then
+    log_info "进入 --repair-bridge 快速修复模式：更新并拉起本地 API Bridge (127.0.0.1:${BRIDGE_PORT}，保留现有配置)..."
+    install_api_bridge "$tmp_work"
+    start_core_bridge_service
+    log_ok "API Bridge 已成功修复并启动！请在浏览器访问: http://127.0.0.1:${BRIDGE_PORT}/dashboard"
+    exit 0
+  fi
+
   install_claude_science "$tmp_work"
   install_api_bridge "$tmp_work"
+  # 优先拉起核心 API Bridge 服务并打开控制台，避免可选的 CC Switch 编译耗时或缺少编译环境阻塞 Bridge 启动
+  start_core_bridge_service
   install_ccswitch "$tmp_work"
-  link_and_start_services
+  link_ccswitch_and_open_apps
   verify_installation
 }
 

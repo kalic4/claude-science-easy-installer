@@ -6,20 +6,33 @@
 
 ---
 
-## 1. 打不开 `http://127.0.0.1:9876/dashboard`
+## 1. 浏览器提示「无法访问此网站 / `127.0.0.1` 拒绝了我们的连接请求」（打不开 `http://127.0.0.1:9876/dashboard`）
 
-1. 检查本地 API Bridge LaunchAgent 是否在运行：
-   ```bash
-   launchctl print "gui/$(id -u)/com.byok.claude-science-proxy" | head -n 30
-   ```
-2. 查看本地错误日志（日志已对密钥脱敏）：
-   ```bash
-   tail -n 50 ~/.claude-science/logs/proxy-error.log ~/.claude-science/logs/proxy.log
-   ```
-3. 重新拉起安全安装脚本（不会覆盖已保存的 `config.json`）：
-   ```bash
-   ~/.claude-science/proxy/scripts/install-safe.sh
-   ```
+这个报错代表**客户电脑本机的 `9876` 端口当前没有 API Bridge 进程在监听**（或者浏览器代理插件把本地回环地址 `127.0.0.1` 误转发到了远程代理服务器）。
+
+### 一键自动修复命令（推荐直接发给客户在终端运行）
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/kalic4/claude-science-easy-installer/main/install-macos.sh | bash -s -- --repair-bridge
+```
+
+该命令会在保留现有配置的前提下，自动完成以下修复并重新打开控制台：
+1. 检查本机是否有可用的 `Python 3.9+`（若全新 Mac 未安装命令行开发者工具，会明确提示运行 `xcode-select --install`）；
+2. 重建损坏的虚拟环境，若连国外 PyPI 超时会自动切换**清华 / 阿里云镜像源**完成 `fastapi / uvicorn / httpx / cryptography` 安装；
+3. 重新启用并拉起 LaunchAgent（若用户在「系统设置 → 通用 → 登录项与扩展」中禁用了后台项，会自动回退为后台守护进程直接拉起 `9876` 端口）。
+
+### 手动三步定位原因（不触碰系统代理与 Clash）
+
+如果运行修复后浏览器依然打不开，让客户在终端粘贴下面这一行只读检查命令：
+
+```bash
+lsof -nP -iTCP:9876 -sTCP:LISTEN && curl --noproxy '*' -i http://127.0.0.1:9876/health || tail -n 30 ~/.claude-science/logs/proxy-error.log
+```
+
+- **情况 A：终端输出了 `HTTP/1.1 200 OK`，但浏览器仍报错拒绝连接**  
+  说明服务其实已经正常跑起来了，只是客户浏览器安装了代理扩展（如 SwitchyOmega / ZeroOmega）且把 `127.0.0.1` 也送进了代理。让客户把浏览器插件切为「系统代理 / 直连」或用无痕窗口访问 `http://127.0.0.1:9876/dashboard` 即可（无需改动 Clash/VPN 本身）。
+- **情况 B：`lsof` 无输出，且提示 `xcode-select`**  
+  全新 Mac 尚未安装 Apple 命令行工具，先运行 `xcode-select --install`，点弹窗「安装」完成后再跑上面的 `--repair-bridge` 命令。
 
 ---
 
