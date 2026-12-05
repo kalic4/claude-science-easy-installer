@@ -7,6 +7,7 @@ INSTALLER_VERSION="1.0.0"
 
 # 组件版本与校验基准（与 versions/manifest.json 保持一致）
 MIN_MACOS_MAJOR=13
+MIN_CLAUDE_SCIENCE_VERSION="0.1.75"
 CLAUDE_SCIENCE_PRODUCT_PAGE="https://claude.com/product/claude-science"
 CLAUDE_SCIENCE_DMG_URL_ARM64="https://downloads.claude.ai/claude-science/latest/mac-arm64.dmg"
 ANTHROPIC_TEAM_ID="Q6L2SF6YDW"
@@ -265,6 +266,7 @@ check_ccswitch_schema_safety() {
     log_error "  本机数据库版本: user_version = ${db_ver} (${CCSWITCH_DB})"
     log_error "  本安装器目标 CC Switch (${CCSWITCH_TAG}) 支持上限: SCHEMA_VERSION = ${CCSWITCH_TARGET_SCHEMA}"
     log_error "安全策略禁止通过降级 CC Switch 覆盖或损坏更高版本的数据库，已安全中止。"
+    log_error "提示：若只需安装或修复 Claude Science + API Bridge（保留现有新版 CC Switch 不动），请追加 --skip-ccswitch-build 或 --repair-bridge 运行。"
     exit 1
   fi
 
@@ -458,12 +460,32 @@ for a in data.get("assets", []):
   fi
 }
 
+version_is_older_than() {
+  local cur="$1"
+  local min="$2"
+  local py_bin
+  py_bin="$(find_working_python3 || echo "python3")"
+  "$py_bin" -c '
+import re, sys
+def parse(v):
+    nums = [int(x) for x in re.findall(r"\d+", str(v))[:4]]
+    return tuple(nums + [0] * (4 - len(nums)))
+raise SystemExit(0 if parse(sys.argv[1]) < parse(sys.argv[2]) else 1)
+' "$cur" "$min" 2>/dev/null
+}
+
 install_claude_science() {
   local work_dir="$1"
   if [[ -d "$CLAUDE_SCIENCE_APP" ]] && (( FRESH_MODE == 0 )); then
-    verify_app_codesign "$CLAUDE_SCIENCE_APP" "$ANTHROPIC_TEAM_ID"
-    log_ok "复用已安装且官方签名有效的 Claude Science.app"
-    return 0
+    local cur_cs_ver
+    cur_cs_ver="$(defaults read "${CLAUDE_SCIENCE_APP}/Contents/Info" CFBundleShortVersionString 2>/dev/null || echo "0.0.0")"
+    if version_is_older_than "$cur_cs_ver" "$MIN_CLAUDE_SCIENCE_VERSION"; then
+      log_info "检测到本机 Claude Science 版本过旧 (v${cur_cs_ver} < v${MIN_CLAUDE_SCIENCE_VERSION})，将自动升级至官方最新版（保留全部工作区数据）..."
+    else
+      verify_app_codesign "$CLAUDE_SCIENCE_APP" "$ANTHROPIC_TEAM_ID"
+      log_ok "复用已安装且官方签名有效的 Claude Science.app (v${cur_cs_ver})"
+      return 0
+    fi
   fi
 
   assert_allowed_url "$CLAUDE_SCIENCE_PRODUCT_PAGE"
@@ -875,7 +897,11 @@ main() {
   log_info "Claude Science Easy Installer v${INSTALLER_VERSION}"
   check_platform_support
   detect_existing_state
-  check_ccswitch_schema_safety
+  if (( REPAIR_BRIDGE == 1 || SKIP_CCSWITCH_BUILD == 1 )); then
+    log_info "当前模式不改动现有 CC Switch 应用或数据库，跳过 CC Switch schema 版本拦截。"
+  else
+    check_ccswitch_schema_safety
+  fi
 
   if (( VERIFY_ONLY == 1 )); then
     verify_installation
@@ -903,9 +929,17 @@ main() {
   ensure_python3_ready
 
   if (( REPAIR_BRIDGE == 1 )); then
-    log_info "进入 --repair-bridge 快速修复模式：更新并拉起本地 API Bridge (127.0.0.1:${BRIDGE_PORT}，保留现有配置)..."
+    log_info "进入 --repair-bridge 快速修复模式：更新并拉起本地 API Bridge (127.0.0.1:${BRIDGE_PORT}，保留现有配置与 CC Switch)..."
     install_api_bridge "$tmp_work"
     start_core_bridge_service
+    if [[ -d "$CLAUDE_SCIENCE_APP" ]]; then
+      local existing_cs_ver
+      existing_cs_ver="$(defaults read "${CLAUDE_SCIENCE_APP}/Contents/Info" CFBundleShortVersionString 2>/dev/null || echo "0.0.0")"
+      if version_is_older_than "$existing_cs_ver" "$MIN_CLAUDE_SCIENCE_VERSION"; then
+        install_claude_science "$tmp_work"
+        start_core_bridge_service
+      fi
+    fi
     log_ok "API Bridge 已成功修复并启动！请在浏览器访问: http://127.0.0.1:${BRIDGE_PORT}/dashboard"
     exit 0
   fi

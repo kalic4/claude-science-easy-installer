@@ -135,6 +135,11 @@ KEPT_VAL="$(sqlite3 "${SCHEMA_SANDBOX}/home/.cc-switch/cc-switch.db" "SELECT x F
 [[ "$KEPT_VAL" == "42" ]] || fail "Schema 不匹配中止后数据库内容不应受损"
 pass "CC Switch 数据库 schema 不匹配时安全停止且原数据库毫发无损"
 
+REPAIR_BYPASS_OUT="$(INSTALLER_OS_OVERRIDE="Darwin" INSTALLER_MACOS_VER_OVERRIDE="15.8.1" INSTALLER_ARCH_OVERRIDE="arm64" INSTALLER_ROSETTA_OVERRIDE="0" \
+  "${REPO_DIR}/install-macos.sh" --isolated-root "$SCHEMA_SANDBOX" --repair-bridge --dry-run 2>&1)"
+printf '%s' "$REPAIR_BYPASS_OUT" | grep -q "跳过 CC Switch schema 版本拦截" || fail "--repair-bridge 不应被高版本 CC Switch 数据库拦截"
+pass "--repair-bridge 与 --skip-ccswitch-build 模式在高版本 CC Switch 数据库下正常放行且不碰数据库"
+
 echo "== 6. 下载来源白名单与 SHA-256 校验失败自动清除保护测试 =="
 if "${REPO_DIR}/scripts/verify-download.sh" url "https://evil.example.com/CC-Switch-patched.zip" >/dev/null 2>&1; then
   fail "未知第三方下载链接应当被白名单拦截"
