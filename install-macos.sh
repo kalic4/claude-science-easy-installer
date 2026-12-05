@@ -18,7 +18,7 @@ BRIDGE_DMG_URL="https://github.com/Jyx0208/claude-science-api-bridge/releases/do
 BRIDGE_RELEASE_API_URL="https://api.github.com/repos/Jyx0208/claude-science-api-bridge/releases/tags/${BRIDGE_TAG}"
 BRIDGE_EXPECTED_SHA256="b175527ee64057de27c72deca231b06e55d4bccd9ef1ca854d89b5984d7b7a52"
 BRIDGE_MULTI_SLOT_PATCH_REL_PATH="patches/api-bridge-v0.3.1-multi-slots.patch"
-BRIDGE_MULTI_SLOT_PATCH_SHA256="e8bad208ae0c419ee3b49c628a423521c54f1bca8fc2ea773bf21099730b3117"
+BRIDGE_MULTI_SLOT_PATCH_SHA256="1c401b62f960f9e938f742319ec06254ce910699b779ccc5509dcf789daf95c1"
 BRIDGE_PORT=9876
 BRIDGE_LABEL="com.byok.claude-science-proxy"
 
@@ -519,24 +519,21 @@ install_claude_science() {
 
 obtain_bridge_patch() {
   local work_dir="$1"
-  local patch_dest="${work_dir}/api-bridge-multi-slots.patch"
+  local patch_dest="$2"
   if [[ -n "$LOCAL_REPO_DIR" && -f "${LOCAL_REPO_DIR}/${BRIDGE_MULTI_SLOT_PATCH_REL_PATH}" ]]; then
     cp "${LOCAL_REPO_DIR}/${BRIDGE_MULTI_SLOT_PATCH_REL_PATH}" "$patch_dest"
+    verify_file_sha256 "$patch_dest" "$BRIDGE_MULTI_SLOT_PATCH_SHA256"
   else
     download_checked "${INSTALLER_RAW_BASE}/${BRIDGE_MULTI_SLOT_PATCH_REL_PATH}" "$patch_dest" "$BRIDGE_MULTI_SLOT_PATCH_SHA256"
-    printf '%s\n' "$patch_dest"
-    return 0
   fi
-  verify_file_sha256 "$patch_dest" "$BRIDGE_MULTI_SLOT_PATCH_SHA256" >&2
-  printf '%s\n' "$patch_dest"
 }
 
 install_api_bridge() {
   local work_dir="$1"
   local sha
   sha="$(fetch_github_asset_digest "$BRIDGE_RELEASE_API_URL" "Claude.Science.API.Bridge.dmg" "$BRIDGE_EXPECTED_SHA256")"
-  local bridge_patch
-  bridge_patch="$(obtain_bridge_patch "$work_dir")"
+  local bridge_patch="${work_dir}/api-bridge-multi-slots.patch"
+  obtain_bridge_patch "$work_dir" "$bridge_patch"
 
   local dmg="${work_dir}/Claude.Science.API.Bridge.dmg"
   download_checked "$BRIDGE_DMG_URL" "$dmg" "$sha"
@@ -641,16 +638,13 @@ WRAP
 
 obtain_compat_patch() {
   local work_dir="$1"
-  local patch_dest="${work_dir}/cc-switch-compat.patch"
+  local patch_dest="$2"
   if [[ -n "$LOCAL_REPO_DIR" && -f "${LOCAL_REPO_DIR}/${COMPAT_PATCH_REL_PATH}" ]]; then
     cp "${LOCAL_REPO_DIR}/${COMPAT_PATCH_REL_PATH}" "$patch_dest"
+    verify_file_sha256 "$patch_dest" "$COMPAT_PATCH_SHA256"
   else
     download_checked "${INSTALLER_RAW_BASE}/${COMPAT_PATCH_REL_PATH}" "$patch_dest" "$COMPAT_PATCH_SHA256"
-    printf '%s\n' "$patch_dest"
-    return 0
   fi
-  verify_file_sha256 "$patch_dest" "$COMPAT_PATCH_SHA256" >&2
-  printf '%s\n' "$patch_dest"
 }
 
 install_ccswitch() {
@@ -705,8 +699,8 @@ install_ccswitch() {
     return 0
   fi
 
-  local patch_file
-  patch_file="$(obtain_compat_patch "$work_dir")"
+  local patch_file="${work_dir}/cc-switch-compat.patch"
+  obtain_compat_patch "$work_dir" "$patch_file"
   local src_tar="${work_dir}/cc-switch-${CCSWITCH_TAG}.tar.gz"
   download_checked "$CCSWITCH_SRC_TARBALL_URL" "$src_tar" "$CCSWITCH_SRC_TARBALL_SHA256"
 

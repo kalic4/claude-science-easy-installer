@@ -674,7 +674,7 @@ diff -ruN orig/proxy.py work/proxy.py
  @app.post("/api/ccswitch/apply-provider")
 diff -ruN orig/scripts/install-safe.sh work/scripts/install-safe.sh
 --- orig/scripts/install-safe.sh	2026-11-27 21:23:19
-+++ work/scripts/install-safe.sh	2026-12-05 20:26:02
++++ work/scripts/install-safe.sh	2026-12-05 21:19:00
 @@ -22,22 +22,43 @@
    [ "$OS_NAME" = "Linux" ]
  }
@@ -726,7 +726,7 @@ diff -ruN orig/scripts/install-safe.sh work/scripts/install-safe.sh
    exit 1
  }
  VENV_DIR="${VENV_DIR:-$PROJECT_DIR/.venv}"
-@@ -51,21 +72,54 @@
+@@ -51,21 +72,50 @@
  fi
  
  echo "Using bootstrap Python: $BOOTSTRAP_PYTHON"
@@ -750,26 +750,22 @@ diff -ruN orig/scripts/install-safe.sh work/scripts/install-safe.sh
  fi
  
 +pip_install_with_fallback() {
-+  local req_mode="$1"
-+  local args=()
-+  if [ "$req_mode" = "requirements" ]; then
-+    args=(-r "$PROJECT_DIR/requirements.txt")
-+  else
-+    args=("fastapi>=0.115" "uvicorn>=0.30" "httpx>=0.27" "cryptography>=43")
-+  fi
++  local args=("fastapi>=0.115" "uvicorn>=0.30" "httpx>=0.27" "cryptography>=43")
 +
-+  if "$PYTHON_BIN" -m pip install --disable-pip-version-check --timeout 15 --retries 2 "${PIP_EXTRA_FLAGS[@]+"${PIP_EXTRA_FLAGS[@]}"}" "${args[@]}"; then
-+    return 0
-+  fi
-+  echo "Default PyPI source slow or unreachable; retrying via Tsinghua PyPI mirror..."
-+  if "$PYTHON_BIN" -m pip install --disable-pip-version-check --timeout 20 --retries 2 \
-+    -i https://pypi.tuna.tsinghua.edu.cn/simple --trusted-host pypi.tuna.tsinghua.edu.cn \
++  echo "Installing Python dependencies (trying Aliyun PyPI mirror first for fast domestic download)..."
++  if "$PYTHON_BIN" -m pip install --disable-pip-version-check --timeout 15 --retries 2 \
++    -i https://mirrors.aliyun.com/pypi/simple/ --trusted-host mirrors.aliyun.com \
 +    "${PIP_EXTRA_FLAGS[@]+"${PIP_EXTRA_FLAGS[@]}"}" "${args[@]}"; then
 +    return 0
 +  fi
-+  echo "Retrying via Aliyun PyPI mirror..."
++  echo "Aliyun mirror failed; retrying via Tencent Cloud PyPI mirror..."
++  if "$PYTHON_BIN" -m pip install --disable-pip-version-check --timeout 15 --retries 2 \
++    -i https://mirrors.cloud.tencent.com/pypi/simple/ --trusted-host mirrors.cloud.tencent.com \
++    "${PIP_EXTRA_FLAGS[@]+"${PIP_EXTRA_FLAGS[@]}"}" "${args[@]}"; then
++    return 0
++  fi
++  echo "Retrying via official PyPI..."
 +  "$PYTHON_BIN" -m pip install --disable-pip-version-check --timeout 20 --retries 2 \
-+    -i https://mirrors.aliyun.com/pypi/simple/ --trusted-host mirrors.aliyun.com \
 +    "${PIP_EXTRA_FLAGS[@]+"${PIP_EXTRA_FLAGS[@]}"}" "${args[@]}"
 +}
 +
@@ -777,14 +773,14 @@ diff -ruN orig/scripts/install-safe.sh work/scripts/install-safe.sh
 -"$PYTHON_BIN" -m pip install --upgrade pip >/dev/null
 -"$PYTHON_BIN" -m pip install -r "$PROJECT_DIR/requirements.txt"
 +if ! "$PYTHON_BIN" -c "import fastapi, uvicorn, httpx, cryptography" >/dev/null 2>&1; then
-+  pip_install_with_fallback "requirements" || pip_install_with_fallback "pure"
++  pip_install_with_fallback
 +else
 +  echo "Runtime Python dependencies already satisfied."
 +fi
  
  if [ ! -f "$PROJECT_DIR/config.json" ]; then
    cp "$PROJECT_DIR/config.example.json" "$PROJECT_DIR/config.json"
-@@ -225,8 +279,9 @@
+@@ -225,8 +275,9 @@
  </plist>
  PLIST
  
@@ -795,7 +791,7 @@ diff -ruN orig/scripts/install-safe.sh work/scripts/install-safe.sh
    launchctl kickstart -k "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || true
  }
  
-@@ -272,8 +327,23 @@
+@@ -272,8 +323,23 @@
    echo "Started fallback proxy process: $(cat "$PID_FILE")"
  }
  
@@ -819,7 +815,7 @@ diff -ruN orig/scripts/install-safe.sh work/scripts/install-safe.sh
  elif is_linux; then
    if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
      install_linux_systemd_service
-@@ -286,8 +356,12 @@
+@@ -286,8 +352,12 @@
    echo "Start manually with: ANTHROPIC_BASE_URL=\"$DISPLAY_PROXY_URL\" $PYTHON_BIN \"$PROJECT_DIR/proxy.py\""
  fi
  
