@@ -18,7 +18,7 @@ BRIDGE_DMG_URL="https://github.com/Jyx0208/claude-science-api-bridge/releases/do
 BRIDGE_RELEASE_API_URL="https://api.github.com/repos/Jyx0208/claude-science-api-bridge/releases/tags/${BRIDGE_TAG}"
 BRIDGE_EXPECTED_SHA256="b175527ee64057de27c72deca231b06e55d4bccd9ef1ca854d89b5984d7b7a52"
 BRIDGE_MULTI_SLOT_PATCH_REL_PATH="patches/api-bridge-v0.3.1-multi-slots.patch"
-BRIDGE_MULTI_SLOT_PATCH_SHA256="1c401b62f960f9e938f742319ec06254ce910699b779ccc5509dcf789daf95c1"
+BRIDGE_MULTI_SLOT_PATCH_SHA256="ca846b7977a1763325f1e4c02f53a3a04678ba2cb2b8ac0210135d9c75bb60da"
 BRIDGE_PORT=9876
 BRIDGE_LABEL="com.byok.claude-science-proxy"
 
@@ -512,6 +512,10 @@ install_claude_science() {
   trap - RETURN
 
   verify_app_codesign "$CLAUDE_SCIENCE_APP" "$ANTHROPIC_TEAM_ID"
+  # 清理旧版本遗留的 daemon 备份，避免跨版本升级后旧二进制导致 status 9 (SIGKILL)
+  rm -f "${CLAUDE_SCIENCE_HOME}/bin/claude-science" \
+        "${CLAUDE_SCIENCE_HOME}/bin/claude-science.byok-auth-original" \
+        "${CLAUDE_SCIENCE_HOME}/bin/claude-science.byok-model-original"
   local ver
   ver="$(defaults read "${CLAUDE_SCIENCE_APP}/Contents/Info" CFBundleShortVersionString)"
   log_ok "Claude Science v${ver} 安装并完成 Anthropic 签名校验: ${CLAUDE_SCIENCE_APP}"

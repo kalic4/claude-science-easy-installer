@@ -1,6 +1,6 @@
 diff -ruN orig/proxy.py work/proxy.py
 --- orig/proxy.py	2026-11-27 21:23:19
-+++ work/proxy.py	2026-11-27 23:24:47
++++ work/proxy.py	2026-12-05 21:58:19
 @@ -106,6 +106,7 @@
          "image_fallback_mode": "auto",
          "image_fallback_backend": "",
@@ -551,12 +551,10 @@ diff -ruN orig/proxy.py work/proxy.py
          profiles.append(profile)
      return {"profiles": profiles, "active_profile_id": config.active_profile_id}
  
-@@ -3346,6 +3719,120 @@
-         return {"ok": False, "error": "Profile not found"}
-     activate_provider_profile(profile)
+@@ -3348,6 +3721,120 @@
      return {"ok": True, "active_profile_id": profile_id}
-+
-+
+ 
+ 
 +@app.post("/api/provider-profiles/{profile_id}/generate-suites")
 +async def api_generate_recommended_suites(profile_id: str, request: Request):
 +    body = {}
@@ -669,9 +667,21 @@ diff -ruN orig/proxy.py work/proxy.py
 +            for p in generated_profiles
 +        ],
 +    }
- 
- 
++
++
  @app.post("/api/ccswitch/apply-provider")
+ async def api_ccswitch_apply_provider(request: Request):
+     body, json_error = await read_json_object(request)
+@@ -3392,6 +3879,9 @@
+ @app.post("/api/patch-model-menu")
+ async def api_patch_model_menu():
+     try:
++        if sys.platform == "darwin":
++            subprocess.run(["osascript", "-e", 'tell application "Claude Science" to quit'], capture_output=True, timeout=5)
++            subprocess.run(["pkill", "-f", str(Path.home() / ".claude-science" / "bin" / "claude-science")], capture_output=True, timeout=5)
+         result = subprocess.run(
+             ["bash", str(PROXY_DIR / "scripts" / "patch-daemon-models.sh")],
+             capture_output=True, text=True, timeout=20,
 diff -ruN orig/scripts/install-safe.sh work/scripts/install-safe.sh
 --- orig/scripts/install-safe.sh	2026-11-27 21:23:19
 +++ work/scripts/install-safe.sh	2026-12-05 21:19:00
@@ -914,10 +924,109 @@ diff -ruN orig/scripts/integrate-ccswitch.py work/scripts/integrate-ccswitch.py
      finally:
          con.close()
  
+diff -ruN orig/scripts/patch-daemon-auth.sh work/scripts/patch-daemon-auth.sh
+--- orig/scripts/patch-daemon-auth.sh	2026-11-27 21:23:19
++++ work/scripts/patch-daemon-auth.sh	2026-12-05 21:58:19
+@@ -12,6 +12,21 @@
+   exit 1
+ fi
+ 
++if [ "$(uname -s)" = "Darwin" ]; then
++  pkill -f "$TARGET" 2>/dev/null || true
++  APP_DAEMON="/Applications/Claude Science.app/Contents/Resources/bin/claude-science"
++  if [ -f "$APP_DAEMON" ]; then
++    mkdir -p "$(dirname "$TARGET")"
++    if [ ! -f "$TARGET.byok-auth-original" ] || ! cmp -s "$APP_DAEMON" "$TARGET.byok-auth-original"; then
++      echo "Refreshing daemon baseline from /Applications/Claude Science.app..."
++      cp "$APP_DAEMON" "$TARGET.byok-auth-original"
++      rm -f "$TARGET.byok-model-original" "$TARGET"
++      cp "$APP_DAEMON" "$TARGET"
++      chmod 755 "$TARGET"
++    fi
++  fi
++fi
++
+ if [ ! -f "$TARGET" ]; then
+   echo "Claude Science daemon binary not found: $TARGET"
+   echo "Open Claude Science once, then rerun this script."
+@@ -86,21 +101,25 @@
+     print(f"Backup exists: {backup}")
+ 
+ patched = 0
+-with target.open("r+b") as f:
+-    for olds, new, old_count, new_count in counts:
+-        for old in olds:
+-            start = 0
+-            while True:
+-                idx = data.find(old, start)
+-                if idx < 0:
+-                    break
+-                f.seek(idx)
+-                f.write(new)
+-                patched += 1
+-                start = idx + len(old)
++buf = bytearray(data)
++for olds, new, old_count, new_count in counts:
++    for old in olds:
++        start = 0
++        while True:
++            idx = data.find(old, start)
++            if idx < 0:
++                break
++            buf[idx : idx + len(old)] = new
++            patched += 1
++            start = idx + len(old)
+ 
++# Always write to a brand-new inode on macOS arm64 to avoid XNU vnode CS_KILL (exit status 9)
+ mode = target.stat().st_mode
+-target.chmod(mode | stat.S_IXUSR)
++tmp_target = target.with_name(f"{target.name}.auth-new.{os.getpid()}")
++tmp_target.write_bytes(bytes(buf))
++tmp_target.chmod(mode | stat.S_IXUSR)
++target.unlink(missing_ok=True)
++tmp_target.rename(target)
+ 
+ after = target.read_bytes()
+ for olds, new, _, _ in counts:
+@@ -116,6 +135,9 @@
+     print(f"Already patched: {target}")
+ PY
+ 
++if command -v xattr >/dev/null 2>&1; then
++  xattr -c "$TARGET" 2>/dev/null || true
++fi
+ if command -v codesign >/dev/null 2>&1; then
+   codesign --force --sign - "$TARGET" >/dev/null
+   echo "Ad-hoc signed patched daemon binary."
+@@ -126,8 +148,11 @@
+ if ! "$TARGET" --help >/dev/null 2>&1; then
+   echo "Patched daemon failed executable check; restoring backup." >&2
+   if [ -f "$TARGET.byok-auth-original" ]; then
+-    cp "$TARGET.byok-auth-original" "$TARGET"
+-    chmod +x "$TARGET"
++    cp "$TARGET.byok-auth-original" "$TARGET.restore.$$"
++    chmod +x "$TARGET.restore.$$"
++    rm -f "$TARGET"
++    mv "$TARGET.restore.$$" "$TARGET"
++    codesign --force --sign - "$TARGET" >/dev/null 2>&1 || true
+   fi
+   exit 1
+ fi
 diff -ruN orig/scripts/patch-daemon-models.sh work/scripts/patch-daemon-models.sh
 --- orig/scripts/patch-daemon-models.sh	2026-11-27 21:23:19
-+++ work/scripts/patch-daemon-models.sh	2026-11-27 22:11:13
-@@ -39,7 +39,7 @@
++++ work/scripts/patch-daemon-models.sh	2026-12-05 21:57:24
+@@ -19,6 +19,10 @@
+   exit 1
+ fi
+ 
++if [ "$(uname -s)" = "Darwin" ]; then
++  pkill -f "$TARGET" 2>/dev/null || true
++fi
++
+ export TARGET PROJECT_DIR STATE_FILE CONFIG_FILE
+ 
+ "$PYTHON_BIN" - <<'PY'
+@@ -39,7 +43,7 @@
          "slot": 1,
          "original_id": "claude-opus-4-8",
          "original_name": "Claude Opus 4.8",
@@ -926,7 +1035,7 @@ diff -ruN orig/scripts/patch-daemon-models.sh work/scripts/patch-daemon-models.s
          "custom_alias_id": "byok-model-0001",
          "default_name": "Kimi K2.6 Pro++",
      },
-@@ -55,13 +55,26 @@
+@@ -55,13 +59,26 @@
          "slot": 3,
          "original_id": "claude-sonnet-4-6",
          "original_name": "Claude Sonnet 4.6",
@@ -954,7 +1063,7 @@ diff -ruN orig/scripts/patch-daemon-models.sh work/scripts/patch-daemon-models.s
  def load_json(path, fallback):
      try:
          return json.loads(path.read_text())
-@@ -94,9 +107,26 @@
+@@ -94,9 +111,26 @@
      lower = model.lower()
      if "kimi-k2.6" in lower or "kimi-k2" in lower:
          return "Kimi K2.6 Pro++"
@@ -984,7 +1093,7 @@ diff -ruN orig/scripts/patch-daemon-models.sh work/scripts/patch-daemon-models.s
  
  
  def normalize_aliases(raw):
-@@ -124,7 +154,11 @@
+@@ -124,7 +158,11 @@
          if backend not in {"", "deepseek", "openai", "custom"}:
              backend = ""
          model = ascii_clean(item.get("model")) or alias_id
@@ -997,7 +1106,7 @@ diff -ruN orig/scripts/patch-daemon-models.sh work/scripts/patch-daemon-models.s
          out.append({
              "id": alias_id,
              "backend": backend,
-@@ -169,9 +203,25 @@
+@@ -169,9 +207,25 @@
      "display_name": friendly_name(default_model),
  }
  
@@ -1024,7 +1133,7 @@ diff -ruN orig/scripts/patch-daemon-models.sh work/scripts/patch-daemon-models.s
      if menu_strategy == "custom_ids":
          alias_id = source.get("id") or slot["custom_alias_id"]
      elif menu_strategy == "real_ids":
-@@ -186,7 +236,7 @@
+@@ -186,7 +240,7 @@
      })
  
  changed_config = False
@@ -1033,7 +1142,7 @@ diff -ruN orig/scripts/patch-daemon-models.sh work/scripts/patch-daemon-models.s
  if config.get("model_aliases") != config_aliases:
      config["model_aliases"] = config_aliases
      changed_config = True
-@@ -202,12 +252,13 @@
+@@ -202,12 +256,12 @@
      print(f"Updated model aliases in {config_file}")
  
  backup = target.with_name(target.name + ".byok-model-original")
@@ -1043,13 +1152,12 @@ diff -ruN orig/scripts/patch-daemon-models.sh work/scripts/patch-daemon-models.s
      print(f"Backup written: {backup}")
  else:
 -    print(f"Backup exists: {backup}")
-+    print(f"Restoring clean model baseline from backup: {backup}")
-+    shutil.copy2(backup, target)
-+data = target.read_bytes()
++    print(f"Reading clean model baseline from backup: {backup}")
++data = backup.read_bytes()
  
  patches = []
  state_slots = []
-@@ -218,18 +269,8 @@
+@@ -218,18 +272,8 @@
      new_name = fit_bytes(alias["display_name"], name_len, slot["default_name"])
      previous = old_by_slot.get(slot["slot"], {})
  
@@ -1070,7 +1178,7 @@ diff -ruN orig/scripts/patch-daemon-models.sh work/scripts/patch-daemon-models.s
  
      patches.append((slot["slot"], "id", id_candidates, new_id))
      patches.append((slot["slot"], "name", name_candidates, new_name))
-@@ -261,25 +302,31 @@
+@@ -261,28 +305,37 @@
          + "\n".join(f"  - {item}" for item in missing)
      )
  
@@ -1110,17 +1218,25 @@ diff -ruN orig/scripts/patch-daemon-models.sh work/scripts/patch-daemon-models.s
 +                    write_ops.append((idx, new_bytes))
 +            start = end
  
+-mode = target.stat().st_mode
+-target.chmod(mode | stat.S_IXUSR)
 +patched = len(write_ops)
-+if write_ops:
-+    buf = bytearray(data)
-+    for idx, new_bytes in write_ops:
-+        buf[idx : idx + len(new_bytes)] = new_bytes
-+    target.write_bytes(bytes(buf))
-+
- mode = target.stat().st_mode
- target.chmod(mode | stat.S_IXUSR)
++buf = bytearray(data)
++for idx, new_bytes in write_ops:
++    buf[idx : idx + len(new_bytes)] = new_bytes
  
-@@ -299,14 +346,18 @@
++# Always replace via brand-new inode on macOS arm64 to prevent XNU vnode CS_KILL (exit status 9)
++mode = target.stat().st_mode if target.exists() else 0o755
++tmp_target = target.with_name(f"{target.name}.model-new.{os.getpid()}")
++tmp_target.write_bytes(bytes(buf))
++tmp_target.chmod(mode | stat.S_IXUSR)
++target.unlink(missing_ok=True)
++tmp_target.rename(target)
++
+ after = target.read_bytes()
+ for slot_state, slot in zip(state_slots, slots):
+     if after.count(slot_state["patched_id"].encode("ascii")) == 0:
+@@ -299,8 +352,8 @@
      print(f"Patched {patched} model string occurrence(s) in {target}")
  else:
      print(f"Already patched: {target}")
@@ -1131,16 +1247,34 @@ diff -ruN orig/scripts/patch-daemon-models.sh work/scripts/patch-daemon-models.s
      print(f"  - {item['id']} -> {item['backend']}:{item['model']} ({item['display_name']})")
  if len(state_slots) > len(config_aliases):
      print("Daemon-only compatibility slots:")
-     for item in state_slots[len(config_aliases):]:
+@@ -308,6 +361,13 @@
          print(f"  - {item['id']} -> {item['backend']}:{item['model']} ({item['display_name']})")
  PY
-+
+ 
 +if [ "${DISABLE_DAEMON_AUTH_PATCH:-0}" != "1" ] && [ -x "$SCRIPT_DIR/patch-daemon-auth.sh" ]; then
 +  PYTHON="$PYTHON_BIN" "$SCRIPT_DIR/patch-daemon-auth.sh" "$TARGET" >/dev/null 2>&1 || true
 +fi
- 
++
++if command -v xattr >/dev/null 2>&1; then
++  xattr -c "$TARGET" 2>/dev/null || true
++fi
  if command -v codesign >/dev/null 2>&1; then
    codesign --force --sign - "$TARGET" >/dev/null
+   echo "Ad-hoc signed patched daemon binary."
+@@ -318,8 +378,11 @@
+ if ! "$TARGET" --help >/dev/null 2>&1; then
+   echo "Patched daemon failed executable check; restoring model backup." >&2
+   if [ -f "$TARGET.byok-model-original" ]; then
+-    cp "$TARGET.byok-model-original" "$TARGET"
+-    chmod +x "$TARGET"
++    cp "$TARGET.byok-model-original" "$TARGET.restore.$$"
++    chmod +x "$TARGET.restore.$$"
++    rm -f "$TARGET"
++    mv "$TARGET.restore.$$" "$TARGET"
++    codesign --force --sign - "$TARGET" >/dev/null 2>&1 || true
+   fi
+   exit 1
+ fi
 diff -ruN orig/scripts/start-claude-science.sh work/scripts/start-claude-science.sh
 --- orig/scripts/start-claude-science.sh	2026-11-27 21:23:19
 +++ work/scripts/start-claude-science.sh	2026-11-27 21:33:26
